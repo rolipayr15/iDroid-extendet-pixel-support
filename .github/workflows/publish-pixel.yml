@@ -1,0 +1,31 @@
+name: Verify and publish Pixel APK
+on:
+  push:
+    branches: [publish-pixel-72a6f0d]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49203020205
+          name: iDroid-72a6f0d
+      - name: Verify APK and publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=iDroid-72a6f0d.apk
+          sha=fcfbb5dd17a2d5e18e3f730002359be670a4fe24389782486e1a9ee6ee555ee1
+          echo "$sha  $apk" | sha256sum -c -
+          unzip -tq "$apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose "$apk"
+          unzip -Z1 "$apk" | grep -E 'lib/arm64-v8a/.*gpu|assets/gpu/'
+          gh release create pixel-0.7.1-72a6f0d "$apk" --repo "$GITHUB_REPOSITORY" \
+            --target 72a6f0d13a8879dac0ae7a11875746f0b803f4bb --prerelease --latest=false \
+            --title "iDroid 0.7.1 · Pixel GPU preview" \
+            --notes "Экспериментальный режим Vulkan для приложений с композитингом на CPU. Включается в настройках Experimental GPU fallback for apps. На Pixel 7 Pro не проверен. Подпись отличается от официальной. SHA-256 — $sha"
