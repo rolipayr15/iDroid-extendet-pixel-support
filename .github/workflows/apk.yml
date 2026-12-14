@@ -29,9 +29,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 120
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       # The library takes the metallibs committed in reims-vgpu's working copy, as a Linux host
       # does, not ones this runner's Xcode compiles: its build script then watches nothing of
       # Xcode's, whose paths and times differ from runner to runner, and a kept target directory
@@ -42,9 +43,6 @@ jobs:
         with:
           fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
 
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platforms;android-36 build-tools;36.0.0 ndk;29.0.14206865'
       - name: Toolchains
         run: |
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
