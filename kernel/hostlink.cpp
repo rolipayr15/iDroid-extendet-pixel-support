@@ -33,6 +33,7 @@
 
 #include "battery.h"
 #include "log.h"
+#include "isa_stats.h"
 #include "pidfd.h"
 #include "shm.h"
 #include "torch.h"
@@ -266,7 +267,7 @@ void* serve_client(void* arg) {
   pthread_t reader;
   create_host_thread(&reader, nullptr, touch_main, &client);
   std::vector<uint8_t> out;
-  uint64_t sent_hash = 0, scanned_at = 0;
+  uint64_t sent_hash = 0, scanned_at = 0, last_stats = 0;
   int sent_power = -1;
   uint32_t sent_sensor_us[kSensors + 1] = {};  // a new client samples nothing
   auto sensor_changed = [&]() {
@@ -301,6 +302,10 @@ void* serve_client(void* arg) {
     }
     // The picture changed. Not more often than the client can use.
     uint64_t now = now_ms(), gap = 1000 / kMaxFps;
+    if (now - last_stats >= 5000 && isa_compat::stats) {
+      last_stats = now;
+      isa_compat::stats->report();
+    }
     if (now - scanned_at < gap) usleep(static_cast<useconds_t>((gap - (now - scanned_at)) * 1000));
     pthread_mutex_lock(&g_lock);
     // Nothing to read for a client that takes none of the host's pictures, where every change

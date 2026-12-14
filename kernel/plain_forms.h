@@ -40,6 +40,29 @@ inline uint32_t plain_form(uint32_t w, Lacks lacks) {
   return 0;
 }
 
+// Build only the span between the first and last replacements. Most A64
+// words cannot be PAC instructions (top byte D6, D7, DA or F8). Keep
+// plain_form as the single decoder, including LDAPR on older hosts.
+struct PatchSpan {
+  size_t first, end, changed;
+};
+
+inline PatchSpan prepare_span(const uint32_t* src, uint32_t* dst, size_t count, Lacks lacks) {
+  PatchSpan span{};
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t w = src[i];
+    if (!lacks.rcpc && (w & 0xd0000000u) != 0xd0000000u) continue;
+    const uint32_t p = plain_form(w, lacks);
+    if (!p) continue;
+    if (!span.changed) span.first = i;
+    else if (i > span.end) memcpy(dst + span.end, src + span.end, (i - span.end) * sizeof(w));
+    dst[i] = p;
+    span.end = i + 1;
+    ++span.changed;
+  }
+  return span;
+}
+
 // Whether w may be what plain_form made of something.
 inline bool is_plain(uint32_t w) {
   return w == 0xd65f03c0u || w == 0xd503201fu || (w & 0xffdffc1fu) == 0xd61f0000u ||

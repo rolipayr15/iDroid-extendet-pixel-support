@@ -15,6 +15,9 @@
 #include <cstring>
 #include <new>
 
+#include "isa_stats.h"
+#include "shm.h"
+#include <time.h>
 #include "lock.h"
 #include "log.h"
 #include "plain_forms.h"
@@ -143,12 +146,11 @@ bool rewrite_page(uint64_t pc) {
     const uint64_t hi = r.hi < page_end ? r.hi : page_end;
     if (lo >= hi) continue;
     const size_t count = (hi - lo) / 4;
-    memcpy(words, reinterpret_cast<const void*>(lo), count * 4);
-    bool changed = false;
-    for (size_t k = 0; k < count; ++k)
-      if (const uint32_t p = plain_forms::plain_form(words[k], lacks())) words[k] = p, changed = true;
-    if (!changed) continue;
-    if (!vm::write_code(lo, words, count * 4)) continue;
+    const auto span = plain_forms::prepare_span(reinterpret_cast<const uint32_t*>(lo), words, count, lacks());
+    if (!span.changed) continue;
+    if (!vm::write_code(lo + 4 * span.first, words + span.first, 4 * (span.end - span.first))) continue;
+    stats->words.fetch_add(span.changed, std::memory_order_relaxed);
+    stats->saved.fetch_add(4 * (count - (span.end - span.first)), std::memory_order_relaxed);
     if (pc >= lo && pc < hi) done = true;
   }
   return done;
@@ -286,6 +288,7 @@ bool sha3(mcontext_t& m, uint32_t insn) {
 }  // namespace
 
 void init() {
+  stats = new (shm::alloc(sizeof(Stats))) Stats();
   const unsigned long hwcap = getauxval(AT_HWCAP);
   g_jscvt = !(hwcap & HWCAP_JSCVT);
   g_address_pac = !(hwcap & HWCAP_PACA);
@@ -342,6 +345,17 @@ void forget_all() {
   g_ranges.count = 0;
 }
 
+static uint64_t monotonic_ns() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<uint64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
+static bool counted(std::atomic<uint64_t>& counter, bool handled) {
+  if (handled) counter.fetch_add(1, std::memory_order_relaxed);
+  return handled;
+}
+
 bool emulate(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
   uint32_t insn;
@@ -357,22 +371,27 @@ bool emulate(ucontext_t* uc) {
     return true;
   }
   if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
-  if (plain_forms::plain_form(insn, lacks()) && rewrite_page(m.pc)) return true;
+  if (plain_forms::plain_form(insn, lacks())) {
+    const uint64_t start = monotonic_ns();
+    const bool patched = rewrite_page(m.pc);
+    stats->rewrite_ns.fetch_add(monotonic_ns() - start, std::memory_order_relaxed);
+    if (patched) return counted(stats->patched, true);
+  }
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)
-    return jscvt(m, insn);
+    return counted(stats->jscvt, jscvt(m, insn));
   if (g_sha3 && (insn & 0xff000000u) == 0xce000000u)
-    return sha3(m, insn);
+    return counted(stats->sha3, sha3(m, insn));
   if (g_generic_pac && (insn & 0xffe0fc00u) == 0x9ac03000u) {
     const unsigned rd = insn & 31;
     const unsigned rn = (insn >> 5) & 31;
     const unsigned rm = (insn >> 16) & 31;
     if (rd != 31) m.regs[rd] = generic_code(rn == 31 ? 0 : m.regs[rn], rm == 31 ? m.sp : m.regs[rm]);
     m.pc += 4;
-    return true;
+    return counted(stats->pacga, true);
   }
   if (g_rcpc && (insn & 0x3ffffc00u) == 0x38bfc000u)
-    return ldapr(m, insn);
-  if (g_address_pac && address_pac(m, insn)) return true;
+    return counted(stats->ldapr, ldapr(m, insn));
+  if (g_address_pac && address_pac(m, insn)) return counted(stats->pac, true);
   return rewritten_meanwhile(m.pc);
 }
 

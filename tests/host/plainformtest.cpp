@@ -148,6 +148,31 @@ void test_ranges() {
 int main() {
   test_cases("without PAuth", kPauth, {.address_pac = true, .rcpc = false});
   test_cases("without RCpc", kRcpc, {.address_pac = false, .rcpc = true});
+  for (int mask = 0; mask < 4; ++mask) {
+    Lacks lacks{bool(mask & 1), bool(mask & 2)};
+    bool ok = true;
+    uint32_t seed = 7;
+    for (size_t n = 0; n <= 4096; n += (n < 20 ? 1 : 4)) {
+      uint32_t src[4096], dst[4096];
+      for (size_t i = 0; i < n; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        src[i] = i % 53 == 1 ? kPauth[seed % (sizeof kPauth / sizeof *kPauth)].in :
+                 i % 37 == 3 ? kRcpc[seed % 5].in : seed;
+        dst[i] = 0xababababu;
+      }
+      const auto span = prepare_span(src, dst, n, lacks);
+      size_t changed = 0;
+      for (size_t i = 0; i < n; ++i) {
+        const auto p = plain_form(src[i], lacks);
+        changed += p != 0;
+        const bool inside = i >= span.first && i < span.end;
+        ok &= (inside ? dst[i] : src[i]) == (p ? p : src[i]);
+        if (!inside) ok &= dst[i] == 0xababababu;
+      }
+      ok &= changed == span.changed && span.end <= n;
+    }
+    check(ok, "trimmed code matches full scan, including gaps and page boundaries");
+  }
   test_sections();
   test_ranges();
   printf("plainformtest: %s\n", g_fails ? "FAILED" : "all ok");
