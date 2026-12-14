@@ -431,7 +431,8 @@ public final class SetupActivity extends Activity {
             next.setEnabled(false);
             return;
         }
-        int what = gpu == Gpu.Probe.YES ? R.string.gpu_ok : gpu == Gpu.Probe.APPS ? R.string.gpu_apps
+        int what = gpu == Gpu.Probe.YES ? R.string.gpu_ok : gpu == Gpu.Probe.APPS
+                ? (Device.current(this) == Device.PHONE ? R.string.phone_gpu_result : R.string.gpu_apps)
                 : gpu == Gpu.Probe.NO_HOST ? R.string.gpu_no_host : R.string.gpu_refused;
         item(R.string.gpu_title, getString(what), gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN : AMBER);
         if (gpu != Gpu.Probe.YES && gpu != Gpu.Probe.APPS) {

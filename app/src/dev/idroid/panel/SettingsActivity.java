@@ -235,6 +235,12 @@ public final class SettingsActivity extends Activity {
         LinearLayout rate = group(null);
         row(rate, getString(R.string.settings_refresh), getString(refresh.detail), v -> chooseRefreshMode(refresh));
         ui.footer(rate, Device.current(this).words(getString(R.string.display_next_boot)));
+        if (Device.current(this) == Device.PHONE && Gpu.supportsHost()) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            ui.switchRow(rate, getString(R.string.phone_apps_gpu), getString(R.string.phone_apps_gpu_detail),
+                    prefs.getBoolean(Gpu.PHONE_APPS_GPU, false),
+                    (button, checked) -> prefs.edit().putBoolean(Gpu.PHONE_APPS_GPU, checked).apply());
+        }
         if (Gpu.carriesTurnip(this)) {
             Gpu.TurnipMode mode = Gpu.TurnipMode.current(this);
             LinearLayout gpu = group(null);

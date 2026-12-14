@@ -86,12 +86,19 @@ final class Gpu {
         }
     }
 
+    static final String PHONE_APPS_GPU = "phone_apps_gpu";
+
+    static boolean allowAppsGpu(Context c, Device device) {
+        return device == Device.WATCH || (device == Device.PHONE
+                && c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(PHONE_APPS_GPU, false));
+    }
+
     /**
      * Starts the host and returns ikernel's options for a boot that draws with it; none
      * where there is no host to start (a package built without it, a file `no-gpu` beside
      * the root, a GPU the library does not take): iOS then draws on the CPU. The driver the
      * last boot's host had is tried first, then the other, where the package carries Turnip.
-     * A watch's system asks less of a GPU than a phone's: where no driver's device is over
+     * For watches and opt-in phones, where no driver's device is over
      * metal2vulkan's floor, its host is tried once more under the small floor (floor.rs,
      * `small`: ARM's Mali-G78 is over that one), and then draws for the apps alone, the window
      * server compositing on the CPU (`--gpu-not backboardd`; the translator refuses the
@@ -115,9 +122,9 @@ final class Gpu {
             }
             List<Boolean> order = drivers(c, home);
             log.delete();
-            boolean watch = device == Device.WATCH;
+            boolean retryApps = allowAppsGpu(c, device);
             boolean stuck = false;
-            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
+            for (int pass = 0; pass < (retryApps ? 2 : 1) && !stuck; pass++)
             for (boolean turnip : order) {
                 boolean small = pass == 1;
                 // The frames go to this app's window through the relay the package carries for a
@@ -185,9 +192,9 @@ final class Gpu {
         new File(dir, "tmp").mkdirs();
         log.delete();
         try {
-            boolean watch = Device.current(c) == Device.WATCH;
+            boolean retryApps = allowAppsGpu(c, Device.current(c));
             boolean stuck = false;
-            for (int pass = 0; pass < (watch ? 2 : 1) && !stuck; pass++)
+            for (int pass = 0; pass < (retryApps ? 2 : 1) && !stuck; pass++)
             for (boolean turnip : drivers(c, null)) {
                 List<String> cmd = new ArrayList<>();
                 cmd.add(host.getPath());

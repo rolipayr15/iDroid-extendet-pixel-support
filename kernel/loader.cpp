@@ -615,8 +615,12 @@ void map_shared_cache(const char* guest_dir) {
   if (gpu::present()) {
     // An iPad's QuartzCore is the phone's, at the phone's addresses (restore_metal_compositor
     // looks before it writes). macOS has no CPU-only QuartzCore patches to undo.
-    if (identity::ios()) restore_metal_compositor();
-    else if (!identity::mac()) restore_replaced_words(host);
+    if (identity::ios()) {
+      // Apps-only mode leaves QuartzCore configured for software compositing.
+      if (!gpu::kept_from("backboardd")) restore_metal_compositor();
+    } else if (!identity::mac()) {
+      restore_replaced_words(host);
+    }
   }
   if (identity::phone()) set_counter_rate();
   patch_shared_cache_fast_svc();
