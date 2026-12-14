@@ -1,0 +1,35 @@
+name: Verify and publish Pixel APK
+on:
+  push:
+    branches: [publish-pixel-4c3b85e]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49236445628
+          name: iDroid-4c3b85e
+      - name: Verify APK and publish preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk=iDroid-4c3b85e.apk
+          sha=b916c4ad1ee9d1f35eca91fd7df0cddbcfb68496cd62475d74b453e08f6e8aeb
+          echo "$sha  $apk" | sha256sum -c -
+          unzip -tq "$apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$signer" verify --verbose "$apk"
+          unzip -Z1 "$apk" | grep -E 'lib/arm64-v8a/.*gpu|assets/gpu/'
+          unzip -p "$apk" lib/arm64-v8a/libikernel.so | strings | grep 'ISA cumulative'
+          "$(dirname "$signer")/aapt" dump badging "$apk" > badging.txt
+          grep "^package: name='dev.idroid.pixel'" badging.txt
+          grep "^launchable-activity: name='dev.idroid.panel.MainActivity'" badging.txt
+          gh release create pixel-0.7.1-4c3b85e "$apk" --repo "$GITHUB_REPOSITORY" \
+            --target 4c3b85e08d355108022edb58f7ee2ac5d395269e --prerelease --latest=false \
+            --title "iDroid Pixel · ARM64 preview 4c3b85e" \
+            --notes "Отдельное приложение dev.idroid.pixel со своим хранилищем. Оптимизирована обработка страниц ARM64, добавлены счётчики ISA в ikernel.log. Частота по умолчанию 30 Гц. Скорость на Pixel 7 Pro ещё не измерена. SHA-256 — $sha"
