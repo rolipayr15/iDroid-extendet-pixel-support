@@ -1,0 +1,26 @@
+name: Pixel migration tool
+on:
+  push:
+    branches: [pixel-migration]
+    paths: ['tools/pixel-migrate/**', '.github/workflows/pixel-migrate.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - working-directory: tools/pixel-migrate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: '0'
+        run: |
+          python3 test.py
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o pixel-copy-arm64 main.go
+          sha256sum pixel-copy-arm64 migrate.py
+          python3 -c "import migrate; migrate.fetch('pixel-copy-arm64',migrate.WORKER)"
+          gh release upload pixel-0.7.1-4c3b85e pixel-copy-arm64 migrate.py
