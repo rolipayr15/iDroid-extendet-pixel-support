@@ -6,6 +6,9 @@ import android.content.Context;
 import android.net.LocalServerSocket;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -16,6 +19,7 @@ import java.io.Closeable;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
+import java.util.function.IntSupplier;
 
 /**
  * Where the phone's linear actuator ends: iOS's haptics, which it plays as a waveform on an
@@ -33,24 +37,25 @@ final class HapticLink implements Closeable {
     private final Context app;
     private final LocalSocket bound;
     private final LocalServerSocket listener;
-    private final Haptics haptics;
+    private final DelayedSink sink;
     private volatile boolean closed;
     private LocalSocket current;  // guarded by this
 
-    /** Null where the socket cannot be made: iOS goes without haptics. */
-    static HapticLink open(Context c) {
+    /** Null for macOS (its audio driver has no actuator) or if the socket cannot be made. */
+    static HapticLink open(Context c, IntSupplier audioLatencyMs) {
+        Device device = Device.current(c);
+        if (device == Device.MAC) return null;
         try {
-            return new HapticLink(c);
+            return new HapticLink(c, device.home(c), audioLatencyMs);
         } catch (IOException e) {
             Log.w(TAG, "cannot serve haptics", e);
             return null;
         }
     }
 
-    private HapticLink(Context c) throws IOException {
+    private HapticLink(Context c, File home, IntSupplier audioLatencyMs) throws IOException {
         app = c.getApplicationContext();
-        haptics = Haptics.of(c);
-        File path = new File(c.getFilesDir(), "haptic.sock");
+        File path = new File(home, "haptic.sock");  // beside the root: where ikernel looks
         path.delete();  // only here: as this link closes, the next one's may be there
         bound = new LocalSocket(LocalSocket.SOCKET_SEQPACKET);
         try {
@@ -60,6 +65,7 @@ final class HapticLink implements Closeable {
             bound.close();
             throw e;
         }
+        sink = new DelayedSink(() -> Haptics.of(app), audioLatencyMs);
         Thread t = new Thread(this::serve, "haptic-link");
         t.setPriority(Thread.MAX_PRIORITY);
         t.start();
@@ -72,6 +78,7 @@ final class HapticLink implements Closeable {
             shutdown(bound.getFileDescriptor());  // ends accept()
             if (current != null) shutdown(current.getFileDescriptor());
         }
+        sink.close();
     }
 
     private static void shutdown(FileDescriptor fd) {
@@ -122,10 +129,11 @@ final class HapticLink implements Closeable {
             while (!closed) {
                 if (detector == null) {
                     if (HomeReady.isSince(app, STARTED_MS))
-                        detector = new HapticDetector(RATE, haptics);
+                        detector = new HapticDetector(RATE, sink);
                     else if (System.currentTimeMillis() > deadline) return;
                 }
                 int timeout = detector != null ? (detector.active() ? STOPPED_MS : -1) : 200;
+                if (detector != null && detector.awaitingAttack()) timeout = 16; // three 256-frame cycles
                 if (Os.poll(new StructPollfd[] {poll}, timeout) == 0) {
                     if (detector != null) detector.end();
                     continue;
@@ -136,13 +144,88 @@ final class HapticLink implements Closeable {
                 // readiness (the poll above spanned it): start detection on it instead
                 // of discarding the first post-guard record.
                 if (detector == null && HomeReady.isSince(app, STARTED_MS))
-                    detector = new HapticDetector(RATE, haptics);
+                    detector = new HapticDetector(RATE, sink);
                 if (detector != null) detector.feed(record, n);
             }
         } catch (java.io.InterruptedIOException e) {
             // The connection ends with it.
         } finally {
             if (detector != null) detector.end();
+        }
+    }
+
+    // Use one queue for taps and both edges of a vibration. A falling audio delay must
+    // never let a stop overtake its start. Equal deadlines run in insertion order.
+    static final class DelayedSink implements HapticDetector.Sink, Closeable {
+        private HapticDetector.Sink target;  // guarded by this
+        private final IntSupplier delayMs;
+        private final HandlerThread thread = new HandlerThread("haptic-sync");
+        private final Handler handler;
+        private long lastDeadline;
+        private long sustainDelay = -1;
+        private boolean closed;
+
+        DelayedSink(java.util.function.Supplier<HapticDetector.Sink> factory, IntSupplier delayMs) {
+            this.delayMs = delayMs;
+            thread.start();
+            handler = new Handler(thread.getLooper());
+            // Probe the vibrator on the playback queue, before the first event.
+            // Do not hold the monitor over Binder calls: close() can race startup.
+            handler.post(() -> {
+                HapticDetector.Sink ready;
+                try {
+                    ready = factory.get();
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "cannot initialize haptics", e);
+                    return;
+                }
+                synchronized (this) {
+                    if (!closed) target = ready;
+                }
+            });
+        }
+
+        @Override
+        public synchronized boolean separateAttacks() {
+            return target != null && target.separateAttacks();
+        }
+
+        private synchronized void dispatch(Runnable action, boolean sustain) {
+            if (closed) return;
+            long now = SystemClock.uptimeMillis();
+            long delay = sustain && sustainDelay >= 0 ? sustainDelay : delayMs.getAsInt();
+            lastDeadline = Math.max(lastDeadline, now + delay);
+            // A vibration can outlast its sound. Keep the start's effective offset
+            // through all strength changes and the end, even when audio goes idle.
+            if (sustain && sustainDelay < 0) sustainDelay = lastDeadline - now;
+            handler.postAtTime(() -> {
+                synchronized (this) {
+                    if (!closed && target != null) action.run();
+                }
+            }, lastDeadline);
+        }
+
+        @Override
+        public void tap(float strength, float hz) {
+            dispatch(() -> target.tap(strength, hz), false);
+        }
+
+        @Override
+        public void sustain(float strength, float hz) {
+            dispatch(() -> target.sustain(strength, hz), true);
+        }
+
+        @Override
+        public synchronized void sustainEnd() {
+            dispatch(() -> target.sustainEnd(), true);
+            sustainDelay = -1;
+        }
+
+        @Override
+        public synchronized void close() {
+            closed = true;
+            thread.quit();
+            if (target != null) target.sustainEnd();
         }
     }
 }

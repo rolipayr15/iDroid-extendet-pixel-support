@@ -61,6 +61,14 @@ constexpr Case kRcpc[] = {
     {"ldar x0, [x1]: left", 0xc8dffc20u, 0},
 };
 
+constexpr Case kCntpct[] = {
+    {"mrs x0, cntpct_el0 -> cntvct_el0", 0xd53be020u, 0xd53be040u},
+    {"mrs x30, cntpct_el0 -> cntvct_el0", 0xd53be03eu, 0xd53be05eu},
+    {"mrs xzr, cntpct_el0 -> cntvct_el0", 0xd53be03fu, 0xd53be05fu},
+    {"mrs x0, cntvct_el0: left", 0xd53be040u, 0},
+    {"mrs x0, cntfrq_el0: left", 0xd53be000u, 0},
+};
+
 template <size_t N>
 void test_cases(const char* what, const Case (&cases)[N], Lacks lacks) {
   bool right = true, known = true, none = true;
@@ -127,6 +135,38 @@ void test_sections() {
   check(got.empty(), "nothing in bytes that are no arm64 Mach-O");
 }
 
+void test_corecrypto_kept() {
+  std::vector<uint64_t> words(0x400);
+  auto* b = reinterpret_cast<uint8_t*>(words.data());
+  const uint64_t at = reinterpret_cast<uint64_t>(b), len = words.size() * 8, base = 0x100000000ull;
+  const auto put = [&](uint64_t o, uint32_t v) { memcpy(b + o, &v, 4); };
+  const auto put64 = [&](uint64_t o, uint64_t v) { memcpy(b + o, &v, 8); };
+  static constexpr char kName[] = "/usr/lib/system/libcorecrypto.dylib";
+  const uint32_t id_size = (24 + sizeof(kName) + 7) & ~7u;
+  const uint32_t seg = 72 + 80;
+  put(0, 0xfeedfacfu);
+  put(4, 0x0100000cu);
+  put(16, 2);
+  put(20, id_size + seg);
+  put(32, 0xd);  // LC_ID_DYLIB
+  put(36, id_size);
+  put(40, 24);
+  memcpy(b + 32 + 24, kName, sizeof(kName));
+  const uint64_t lc = 32 + id_size;
+  put(lc, 0x19);
+  put(lc + 4, seg);
+  put64(lc + 24, base);
+  put64(lc + 32, len);
+  put64(lc + 48, len);
+  put(lc + 64, 1);
+  put64(lc + 72 + 32, base + 0x1000);
+  put64(lc + 72 + 40, 0x100);
+  put(lc + 72 + 64, 0x80000400u);
+  std::vector<uint64_t> got;
+  each_code_section(at, len, [&](uint64_t lo, uint64_t hi) { got.push_back(lo); got.push_back(hi); });
+  check(got.empty(), "libcorecrypto.dylib sections stay excluded");
+}
+
 void test_ranges() {
   CodeRanges code;
   code.add(0x1000, 0x1010);
@@ -146,10 +186,11 @@ void test_ranges() {
 }  // namespace
 
 int main() {
-  test_cases("without PAuth", kPauth, {.address_pac = true, .rcpc = false});
-  test_cases("without RCpc", kRcpc, {.address_pac = false, .rcpc = true});
-  for (int mask = 0; mask < 4; ++mask) {
-    Lacks lacks{bool(mask & 1), bool(mask & 2)};
+  test_cases("without PAuth", kPauth, {.address_pac = true, .rcpc = false, .cntpct = false});
+  test_cases("without RCpc", kRcpc, {.address_pac = false, .rcpc = true, .cntpct = false});
+  test_cases("trapped CNTPCT_EL0", kCntpct, {.address_pac = false, .rcpc = false, .cntpct = true});
+  for (int mask = 0; mask < 8; ++mask) {
+    Lacks lacks{bool(mask & 1), bool(mask & 2), bool(mask & 4)};
     bool ok = true;
     uint32_t seed = 7;
     for (size_t n = 0; n <= 4096; n += (n < 20 ? 1 : 4)) {
@@ -157,6 +198,7 @@ int main() {
       for (size_t i = 0; i < n; ++i) {
         seed = seed * 1664525u + 1013904223u;
         src[i] = i % 53 == 1 ? kPauth[seed % (sizeof kPauth / sizeof *kPauth)].in :
+                 i % 43 == 7 ? kCntpct[seed % 5].in :
                  i % 37 == 3 ? kRcpc[seed % 5].in : seed;
         dst[i] = 0xababababu;
       }
@@ -174,7 +216,18 @@ int main() {
     check(ok, "trimmed code matches full scan, including gaps and page boundaries");
   }
   test_sections();
+  test_corecrypto_kept();
   test_ranges();
+  CodeRanges hint{};
+  hint.add(0x1000, 0x2000);
+  hint.add(0x4000, 0x8000);
+  check(hint.find(0x4400) == 1 && hint.find(0x7400) == 1, "same section on multiple pages");
+  hint.forget(0x1000, 0x2000);
+  check(hint.find(0x7400) == 0 && !hint.contains(0x1000), "old index after removal");
+  hint.forget(0x5000, 0x6000);
+  check(!hint.contains(0x5000) && hint.contains(0x6000), "split invalidates old hit");
+  hint.count = 0;
+  check(!hint.contains(0x6000), "empty after exec");
   printf("plainformtest: %s\n", g_fails ? "FAILED" : "all ok");
   return g_fails ? 1 : 0;
 }

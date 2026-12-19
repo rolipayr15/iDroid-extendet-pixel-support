@@ -19,12 +19,15 @@
 #include "../../kernel/shm.h"
 
 namespace idroid {
+// signals.cpp's: no thread here is being ended by thread_terminate.
+bool thread_ending() { return false; }
+bool guest_signal_has_pending(ThreadHost*) { return false; }
 int create_host_thread(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg) {
   return pthread_create(t, attr, fn, arg);
 }
 namespace kevent {
-void socket_duplicated(int, int) {}
-void socket_gone(int) {}
+void fd_duplicated(int, int) {}
+void fd_gone(int) {}
 }
 namespace iosurface {
 void port_gone(uint32_t) {}

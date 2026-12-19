@@ -9,17 +9,20 @@
 #include <unistd.h>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <new>
 
+#include "loader.h"
 #include "isa_stats.h"
 #include "shm.h"
 #include <time.h>
 #include "lock.h"
 #include "log.h"
+#include "pacga.h"
 #include "plain_forms.h"
 #include "vm.h"
 
@@ -27,6 +30,9 @@ namespace idroid::isa_compat {
 namespace {
 
 bool g_jscvt, g_address_pac, g_generic_pac, g_rcpc, g_sha3;
+std::atomic<bool> g_cntpct{false};
+bool g_pacga_stubs = true;
+bool g_soft_pacga = false;
 std::array<uint64_t, 2> g_generic_key;
 
 fpsimd_context* fp_context(mcontext_t& m) {
@@ -86,36 +92,18 @@ bool jscvt(mcontext_t& m, uint32_t insn) {
   return true;
 }
 
-// Software PACGA yields a keyed 32-bit code in the upper half of the result.
-// Keep the key across guest forks so related processes compute the same code.
+// Software PACGA yields a keyed 32-bit code in the upper half of the result
+// (kernel/pacga.cpp). Keep the key across guest forks so related processes compute the
+// same code; the stubs that replace a trapping PACGA read this same key (patch_pacga).
 uint64_t generic_code(uint64_t pointer, uint64_t modifier) {
-  const auto [k0, k1] = g_generic_key;
-  uint64_t v0 = 0x736f6d6570736575ull ^ k0;
-  uint64_t v1 = 0x646f72616e646f6dull ^ k1;
-  uint64_t v2 = 0x6c7967656e657261ull ^ k0;
-  uint64_t v3 = 0x7465646279746573ull ^ k1;
-  // SipHash-2-4 over the two 64-bit operands.
-  const auto round = [&] {
-    v0 += v1;
-    v1 = std::rotl(v1, 13) ^ v0;
-    v0 = std::rotl(v0, 32);
-    v2 += v3;
-    v3 = std::rotl(v3, 16) ^ v2;
-    v0 += v3;
-    v3 = std::rotl(v3, 21) ^ v0;
-    v2 += v1;
-    v1 = std::rotl(v1, 17) ^ v2;
-    v2 = std::rotl(v2, 32);
-  };
-  for (const uint64_t word : {pointer, modifier, uint64_t{16} << 56}) {
-    v3 ^= word;
-    round();
-    round();
-    v0 ^= word;
-  }
-  v2 ^= 0xff;
-  for (unsigned i = 0; i < 4; ++i) round();
-  return (v0 ^ v1 ^ v2 ^ v3) & 0xffffffff00000000ull;
+  return pacga::code(g_generic_key.data(), pointer, modifier);
+}
+
+// PACGA Xd, Xn, Xm|SP.
+bool generic_pac(mcontext_t& m, unsigned rm, unsigned rn, unsigned rd) {
+  if (rd != 31) m.regs[rd] = generic_code(rn == 31 ? 0 : m.regs[rn], rm == 31 ? m.sp : m.regs[rm]);
+  m.pc += 4;
+  return true;
 }
 
 // ---- traps replaced by plain instructions ----
@@ -129,24 +117,33 @@ uint64_t generic_code(uint64_t pointer, uint64_t modifier) {
 plain_forms::CodeRanges g_ranges;
 Lock g_ranges_lock;
 
-plain_forms::Lacks lacks() { return {g_address_pac, g_rcpc}; }
+plain_forms::Lacks lacks() {
+  return {g_address_pac, g_rcpc, g_cntpct.load(std::memory_order_relaxed)};
+}
 
 // The trap at pc: true when its page has been rewritten and the instruction is to run again.
 bool rewrite_page(uint64_t pc) {
   static uint32_t words[vm::kPage / 4];  // (under the lock)
-  if (!g_address_pac && !g_rcpc) return false;
+  const auto l = lacks();
+  if (!l.address_pac && !l.rcpc && !l.cntpct) return false;
   Hold hold(g_ranges_lock);
-  if (!g_ranges.contains(pc)) return false;
+  const int hit = g_ranges.find(pc);
+  if (hit < 0) return false;
   const uint64_t page = vm::round_down(pc), page_end = page + vm::kPage;
   // Runs of sections are written each for itself: what lies between them may not even be mapped.
   bool done = false;
-  for (int i = 0; i < g_ranges.count; ++i) {
+  // A page inside one text section cannot gain any more words by
+  // scanning the other images. Boundary pages still need every section.
+  const auto& section = g_ranges.ranges[hit];
+  const bool full = section.lo <= page && page_end <= section.hi;
+  const int end = full ? hit + 1 : g_ranges.count;
+  for (int i = full ? hit : 0; i < end; ++i) {
     const auto& r = g_ranges.ranges[i];
     const uint64_t lo = r.lo > page ? r.lo : page;
     const uint64_t hi = r.hi < page_end ? r.hi : page_end;
     if (lo >= hi) continue;
     const size_t count = (hi - lo) / 4;
-    const auto span = plain_forms::prepare_span(reinterpret_cast<const uint32_t*>(lo), words, count, lacks());
+    const auto span = plain_forms::prepare_span(reinterpret_cast<const uint32_t*>(lo), words, count, l);
     if (!span.changed) continue;
     if (!vm::write_code(lo + 4 * span.first, words + span.first, 4 * (span.end - span.first))) continue;
     stats->words.fetch_add(span.changed, std::memory_order_relaxed);
@@ -158,7 +155,8 @@ bool rewrite_page(uint64_t pc) {
 
 // The trap at pc was taken before another thread rewrote its page: the word is plain by now.
 bool rewritten_meanwhile(uint64_t pc) {
-  if (!g_address_pac && !g_rcpc) return false;
+  const auto l = lacks();
+  if (!l.address_pac && !l.rcpc && !l.cntpct) return false;
   Hold hold(g_ranges_lock);
   return g_ranges.contains(pc) && plain_forms::is_plain(*reinterpret_cast<const uint32_t*>(pc));
 }
@@ -287,6 +285,13 @@ bool sha3(mcontext_t& m, uint32_t insn) {
 
 }  // namespace
 
+bool emulates_address_pac() { return g_address_pac; }
+bool emulates_generic_pac() { return g_generic_pac; }
+const uint64_t* generic_key() { return g_generic_key.data(); }
+void set_pacga_stubs(bool on) { g_pacga_stubs = on; }
+void set_soft_pacga(bool on) { g_soft_pacga = on; }
+bool pacga_stubs() { return (g_generic_pac || g_soft_pacga) && g_pacga_stubs; }
+
 void init() {
   stats = new (shm::alloc(sizeof(Stats))) Stats();
   const unsigned long hwcap = getauxval(AT_HWCAP);
@@ -295,7 +300,8 @@ void init() {
   g_generic_pac = !(hwcap & HWCAP_PACG);
   g_rcpc = !(hwcap & HWCAP_LRCPC);
   g_sha3 = !(hwcap & HWCAP_SHA3);
-  if (g_generic_pac && getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
+  // (also where the processor has PACGA: the shared cache may ask for it all the same, see emulate())
+  if (getrandom(g_generic_key.data(), sizeof g_generic_key, 0) != sizeof g_generic_key)
     fatal("cannot initialize software PACGA key");
   if (g_jscvt || g_address_pac || g_generic_pac || g_rcpc || g_sha3)
     ILOG(kLoad, "software ARM64 instructions:%s%s%s%s%s", g_jscvt ? " JSCVT" : "",
@@ -320,20 +326,17 @@ static uint64_t host_frequency() {
 }
 
 void note_image(uint64_t header, uint64_t len) {
-  if (!g_address_pac && !g_rcpc) return;
   Hold hold(g_ranges_lock);
   g_ranges.forget(header, header + len);
   plain_forms::each_code_section(header, len, [](uint64_t lo, uint64_t hi) { g_ranges.add(lo, hi); });
 }
 
 void note_copy(uint64_t src, uint64_t dst, uint64_t len) {
-  if (!g_address_pac && !g_rcpc) return;
   Hold hold(g_ranges_lock);
   g_ranges.copy(src, dst, len);
 }
 
 void forget(uint64_t addr, uint64_t len) {
-  if (!g_address_pac && !g_rcpc) return;
   Hold hold(g_ranges_lock);
   g_ranges.forget(addr, addr + len);
 }
@@ -356,12 +359,23 @@ static bool counted(std::atomic<uint64_t>& counter, bool handled) {
   return handled;
 }
 
+static bool timed_rewrite(uint64_t pc) {
+  const uint64_t start = monotonic_ns();
+  const bool patched = rewrite_page(pc);
+  stats->rewrite_ns.fetch_add(monotonic_ns() - start, std::memory_order_relaxed);
+  return counted(stats->patched, patched);
+}
+
 bool emulate(ucontext_t* uc) {
   auto& m = uc->uc_mcontext;
   uint32_t insn;
   memcpy(&insn, reinterpret_cast<void*>(m.pc), sizeof insn);
   // Before the feature flags: a host that has all of JSCVT, PAuth and RCpc still traps these.
   const uint32_t op = insn & 0xffffffe0u;
+  if (op == 0xd53be020u) {  // mrs xN, CNTPCT_EL0
+    g_cntpct.store(true, std::memory_order_relaxed);
+    if (timed_rewrite(m.pc)) return true;
+  }
   if (op == 0xd53be000u ||  // mrs xN, CNTFRQ_EL0
       op == 0xd53be020u ||  // mrs xN, CNTPCT_EL0
       op == 0xd53be040u) {  // mrs xN, CNTVCT_EL0
@@ -370,22 +384,29 @@ bool emulate(ucontext_t* uc) {
     m.pc += 4;
     return true;
   }
-  if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
-  if (plain_forms::plain_form(insn, lacks())) {
-    const uint64_t start = monotonic_ns();
-    const bool patched = rewrite_page(m.pc);
-    stats->rewrite_ns.fetch_add(monotonic_ns() - start, std::memory_order_relaxed);
-    if (patched) return counted(stats->patched, true);
+  // PACGA where fwprep found the host's cores to disagree on it: UDF #(1<<15 | m<<10 | n<<5 | d), in
+  // the shared cache alone (tools/fwprep/cache.go: Options.SoftPacga).
+  if (pacga::is_soft_pacga(insn) && m.pc >= vm::kSharedRegionBase && m.pc < vm::kAllocHint) {
+    const uint64_t site = m.pc;
+    generic_pac(m, (insn >> 10) & 31, (insn >> 5) & 31, insn & 31);
+    if (pacga_stubs()) loader::patch_pacga(site, insn);
+    return counted(stats->pacga, true);
   }
+  // Another thread may have rewritten a shared-cache PACGA or SoftPacga UDF to its stub after this thread trapped.
+  if (pacga::is_b(insn) && pacga_stubs() && loader::is_pacga_branch(m.pc, insn)) return true;
+  if (!g_jscvt && !g_address_pac && !g_generic_pac && !g_rcpc && !g_sha3) return false;
+  if (plain_forms::plain_form(insn, lacks()) && timed_rewrite(m.pc)) return true;
   if (g_jscvt && (insn & 0xfffffc00u) == 0x1e7e0000u)
     return counted(stats->jscvt, jscvt(m, insn));
   if (g_sha3 && (insn & 0xff000000u) == 0xce000000u)
     return counted(stats->sha3, sha3(m, insn));
-  if (g_generic_pac && (insn & 0xffe0fc00u) == 0x9ac03000u) {
+  if (g_generic_pac && pacga::is_pacga(insn)) {
     const unsigned rd = insn & 31;
     const unsigned rn = (insn >> 5) & 31;
     const unsigned rm = (insn >> 16) & 31;
     if (rd != 31) m.regs[rd] = generic_code(rn == 31 ? 0 : m.regs[rn], rm == 31 ? m.sp : m.regs[rm]);
+    // This one is done; the next run at this site takes a stub instead, where it can.
+    if (pacga_stubs()) loader::patch_pacga(m.pc, insn);
     m.pc += 4;
     return counted(stats->pacga, true);
   }
