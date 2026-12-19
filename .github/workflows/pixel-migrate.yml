@@ -1,7 +1,7 @@
 name: Pixel migration tool
 on:
   push:
-    branches: [pixel-migration]
+    branches: [pixel-migration-11]
     paths: ['tools/pixel-migrate/**', '.github/workflows/pixel-migrate.yml']
 permissions:
   contents: write
@@ -20,7 +20,46 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           python3 test.py
+          python3 test_phone.py
           GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o pixel-copy-arm64 main.go
           sha256sum pixel-copy-arm64 migrate.py
           python3 -c "import migrate; migrate.fetch('pixel-copy-arm64',migrate.WORKER)"
-          gh release upload pixel-0.7.1-4c3b85e pixel-copy-arm64 migrate.py
+
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50554362988
+          name: iDroid-959b989
+          path: tools/pixel-migrate/
+      - name: Verify the Pixel APK and publish preview
+        working-directory: tools/pixel-migrate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          apk=iDroid-959b989.apk
+          sha256sum -c "$apk.sha256"
+          python3 -c "import migrate; migrate.fetch('$apk',migrate.APK)"
+          bt=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)")
+          "$bt/apksigner" verify --verbose --print-certs "$apk"
+          "$bt/aapt" dump badging "$apk" > /tmp/badging.txt
+          grep "^package: name='dev.idroid.pixel'.*versionName='0.11.0-pixel-959b989'" /tmp/badging.txt
+          grep "^launchable-activity: name='dev.idroid.panel.MainActivity'" /tmp/badging.txt
+          unzip -tq "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libikernel.so | strings | grep 'ISA cumulative'
+          gh release create pixel-0.11.0-959b989 "$apk" "$apk.sha256" migrate.py pixel-copy-arm64 \
+            --target 959b989fc4b0e23c30fa0f3f2285c39485320a92 --prerelease --latest=false \
+            --title "iDroid Pixel 0.11.0 · ARM64 preview" \
+            --notes "Экспериментальная сборка для Pixel на основе v0.11.0. Оптимизирован поиск участков ARM64 и обработка сигналов. Системный драйвер и автоматический выбор GPU рекомендуются для Pixel 7 Pro. По умолчанию 30 Гц. Ключ подписи отличается от прежних сборок. Не удаляйте старую установку с данными. Утилита migrate.py предназначена для переноса из 72a6f0d в чистую установку. Работа на самом Pixel пока не проверена."
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50554362988
+          name: pixel-key-encrypted
+          path: ${{ runner.temp }}/encrypted
+      - name: Stage encrypted backup for owner access in an unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create backup-959b989 "$RUNNER_TEMP/encrypted/pixel-key.cms" --draft --latest=false --title "Encrypted backup 959b989" --notes "Temporary draft for private retrieval. Do not publish."
