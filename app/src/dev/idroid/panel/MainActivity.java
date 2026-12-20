@@ -111,6 +111,7 @@ public final class MainActivity extends Activity {
                     public void onThermalStatusChanged(int status) {
                         if (thermalListener != this) return;
                         thermalStatus = status;
+                        updateHeatBudget();
                         syncDisplayRefreshRate();
                     }
                 };
@@ -140,6 +141,14 @@ public final class MainActivity extends Activity {
     private void refreshPowerState() {
         powerSave = powerManager != null && powerManager.isPowerSaveMode();
         thermalStatus = Build.VERSION.SDK_INT >= 29 ? currentThermalStatus() : 0;
+        updateHeatBudget();
+    }
+
+    private void updateHeatBudget() {
+        boolean hot = Build.VERSION.SDK_INT >= 29 && thermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+                && Device.current(this) == Device.PHONE;
+        if (link != null) link.setHot(hot);
+        if (DisplayLink.LOADED) DisplayLink.setHot(hot);
     }
 
     private boolean isDisplayRateCapped() {
@@ -1100,6 +1109,8 @@ public final class MainActivity extends Activity {
             BootStats current = Kernel.stats;
             panel.observe(startLink, current, previous != current);
             if (orientationLock != null) orientationLock.onBootObserved(current, previous != current);
+            // Reset the old boot before the reader delivers its one initial power/rate packet.
+            panel.clearFailure(first || previous != current);
             startLink.start(PanelLink.socketPath(app));
             startSound.start(app, AudioLink.socketPath(app));
             if (homeReady != null) {
@@ -1109,7 +1120,6 @@ public final class MainActivity extends Activity {
                     if (!startLink.stopped()) homeReady.start();
                 }
             }
-            panel.clearFailure(first || Kernel.started());
             if (first)
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
             if (Kernel.started()) watchBoot(app);

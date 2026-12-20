@@ -187,6 +187,22 @@ void test_frame_policy() {
   check(fake.scans == 2 && fake.sets == 0, "refresh at two seconds with no change to the session");
 }
 
+void test_hot_resume() {
+  Fake fake;
+  g = &fake;
+  fake.threads = {101, 102};
+  FrameHint hint(seam_say, test_seams(), &fake);
+  hint.report(4000000, 16000000);
+  fake.now += 400000000;
+  hint.report(5000000, 16000000, true, false, true);
+  check(fake.targets.back() == 16000000 && fake.reports.back() == 5000000,
+        "hot resume uses the full refresh budget and actual duration");
+  fake.now += 400000000;
+  hint.report(5000000, 16000000);
+  check(fake.targets.back() == 12000000 && fake.reports.back() == 24000000,
+        "cooling restores the normal hint and resume boost");
+}
+
 void test_reporter_moves() {
   Fake fake;
   g = &fake;
@@ -1574,6 +1590,7 @@ void test_guest_prioritizes_springboard_without_starving_apps() {
 
 int main() {
   test_frame_policy();
+  test_hot_resume();
   test_timeout_samples();
   test_thread_cap();
   test_reporter_moves();

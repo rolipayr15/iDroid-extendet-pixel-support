@@ -16,8 +16,11 @@ final class PixelTrace {
             + "t windowMs cpuMs thermal saver connected panelOn requestedHz displayHz linkFrames"
             + " submitted superseded unavailable glass missingFence nonIncreasing intervals"
             + " p50ms p95ms p99ms maxUs over25ms over50ms readyToGlassMeanUs"
-            + " width height gpuLink layer shown hidden suspended generation power alphaPermille\n";
+            + " width height gpuLink layer shown hidden suspended generation power alphaPermille monoMs touchEvents\n";
     private static long cpu;
+    // Main thread only. No positions, identifiers or event payloads.
+    private static int touches;
+    static void touch() { ++touches; }
 
     private static void append(String line) {
         if (lines.size() >= 900) lines.removeFirst();
@@ -31,6 +34,7 @@ final class PixelTrace {
 
     static synchronized void start(PanelView panel) {
         if (DisplayLink.LOADED) DisplayLink.readFrameStats(true);
+        touches = 0;
         last = SystemClock.elapsedRealtime();
         lastLink = panel.performanceSnapshot().linkFrames;
         cpu = android.os.Process.getElapsedCpuTime();
@@ -51,6 +55,8 @@ final class PixelTrace {
                 .append(' ').append(Math.max(0, p.linkFrames - lastLink));
         if (stats != null) for (long x : stats) b.append(' ').append(x);
         else b.append(" no-native-layer");
+        b.append(' ').append(SystemClock.uptimeMillis()).append(' ').append(touches);
+        touches = 0;
         append(b.toString());
         cpu = used;
         lastLink = p.linkFrames;

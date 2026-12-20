@@ -268,7 +268,7 @@ class FrameHint {
   // frame the window drew (`drawn`), or the elapsed time until the present wait timed out. Both
   // durations reach the hint service; only confirmed draws are logged as swap-to-picture times.
   // Nothing for a time of none, or one a second or more (a guest that stood still, not a frame).
-  void report(int64_t actual_ns, int64_t period_ns, bool drawn = true, bool placement_scans = false) {
+  void report(int64_t actual_ns, int64_t period_ns, bool drawn = true, bool placement_scans = false, bool hot = false) {
     if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (unsupported_ || !load()) return;
@@ -290,7 +290,9 @@ class FrameHint {
     // for a placement scan's snapshot, and theirs are not read again at each of those frames.
     if (guests_changed_ || guests_at_ < 0 || now - guests_at_ >= kThreadRefreshNs) update_guests(now);
     if (!session_ && !guest_session_) return;
-    const int64_t effective_target = (period_ns * 3) / 4;
+    // With severe thermal throttling use the real display budget, and report
+    // measured work even on resume instead of requesting a synthetic burst.
+    const int64_t effective_target = hot ? period_ns : (period_ns * 3) / 4;
     if (session_ && effective_target != target_ns_ && seams_.update_target(session_, effective_target) == 0)
       target_ns_ = effective_target;
     if (guest_session_ && effective_target != guest_target_ns_ &&
@@ -303,8 +305,8 @@ class FrameHint {
     // most of the interval drawing is still work, so it breaks the idle run.
     const int64_t gap = last_report_at_ < 0 ? 0 : now - last_report_at_;
     const bool active = active_interval(gap);
-    const bool resume = gap > kIdleGapNs ||
-        (active && sparse_since_ >= 0 && last_report_at_ - sparse_since_ > kIdleGapNs);
+    const bool resume = !hot && (gap > kIdleGapNs ||
+        (active && sparse_since_ >= 0 && last_report_at_ - sparse_since_ > kIdleGapNs));
     if (gap <= 0 || active || gap > kIdleGapNs || busy_frame(gap, actual_ns))
       sparse_since_ = -1;
     else if (sparse_since_ < 0)

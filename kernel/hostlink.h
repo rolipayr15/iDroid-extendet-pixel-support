@@ -82,7 +82,8 @@
 //     a reference frame with z vertical to the device's axes), f32 rotation rate x, y, z
 //     (radians a second, without the gyro's bias), f32 user acceleration x, y, z (g, without
 //     gravity, as the accelerometer's), u32 0;
-//   which pictures it takes: u32 'IDNP', u32 1, then zeros: none that the GPU's host shows
+//   which pictures it takes: u32 'IDNP', u32 1, u32 hot (1 at severe heat), then zeros:
+//     none that the GPU's host shows
 //     itself (the display link, kernel/display_link.h), which the app that shows those has
 //     no use for. With u32 0, every picture again;
 //   hardware cursor layer opt-in: u32 'IDCU', u32 enable (1: send 'IDCB'/'IDCP' cursor

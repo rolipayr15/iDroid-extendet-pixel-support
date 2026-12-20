@@ -2228,6 +2228,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        PixelTrace.touch();
         if (!watch && !mac && Mouse.motion(e)) return mouseEvent(e, false);
         // Each sample of a touch as the screen reports it, not gathered into Android's frames:
         // a frame's batch is handed over as the frame begins, so every move waited for the next

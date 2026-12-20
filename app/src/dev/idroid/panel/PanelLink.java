@@ -89,6 +89,18 @@ final class PanelLink {
     private final PanelOutbox outbox = new PanelOutbox();
     private final PanelOutput outgoing = outbox.input;
     private long macTextUntil;
+    private boolean hot;
+
+    synchronized void setHot(boolean value) {
+        if (hot == value) return;
+        hot = value;
+        if (socket != null && running && DisplayLink.LOADED) displayPolicy();
+    }
+
+    private void displayPolicy() {
+        packet(NO_PICTURES).putInt(1).putInt(hot ? 1 : 0).putInt(0).putInt(0);
+    }
+
     private int connection;
     private boolean inputReady;  // UI thread has reset its input state for this connection
     private volatile boolean running = true;
@@ -419,7 +431,7 @@ final class PanelLink {
                     socket = s;
                     output = out;
                     // The pictures the GPU's host shows come as its buffers (DisplayLink), not here.
-                    if (DisplayLink.LOADED) packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0);
+                    if (DisplayLink.LOADED) displayPolicy();
                     packet(CURSOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                     packet(COLOR_OPT_IN).putInt(1).putInt(0).putInt(0).putInt(0);
                 }

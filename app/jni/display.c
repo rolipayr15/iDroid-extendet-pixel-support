@@ -42,6 +42,7 @@
 #include "pixel_stats.h"
 
 static struct PixelStats g_stats; // g_client_lock
+static int g_hot;  // g_lock
 static int g_suspended; // g_lock, retained phone layer while the window is stopped
 static unsigned g_submitted, g_superseded, g_unavailable; // g_lock
 
@@ -253,7 +254,7 @@ static SetBufferWithRelease buffer_release_api(void) {  // g_lock held
 static void send_showing(void) {  // g_lock held
   if (g_client < 0) return;
   const uint32_t flags = ((g_suspended || (!g_layer && !g_has_surface)) ? kDisplayShowingHidden : 0u) | kDisplayTellsGlassTimes |
-                         kDisplayPacesFrames;
+                         kDisplayPacesFrames | (g_hot ? kDisplayHot : 0u);
   struct DisplayPacket p = {kDisplayShowing, !g_suspended && g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, flags};
   ssize_t sent;
   do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
@@ -1305,6 +1306,17 @@ static void* listen_main(void* arg) {
 }
 
 // The surface the layer lies on (null: none), from the panel's view.
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setHot(JNIEnv* env, jclass cls, jboolean hot) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  if (g_hot != hot) {
+    g_hot = hot;
+    send_showing();
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_suspendNative(JNIEnv* env, jclass cls) {
   (void)env;
   (void)cls;

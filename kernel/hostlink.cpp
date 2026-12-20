@@ -37,6 +37,7 @@
 #include "sensors.h"
 #include "log.h"
 #include "isa_stats.h"
+#include "home_cores.h"
 #include "panel_reader.h"
 #include "pidfd.h"
 #include "shm.h"
@@ -285,6 +286,8 @@ void* touch_main(void* arg) {
     } else if (magic == kNoPicturesMagic) {
       pthread_mutex_lock(&g_lock);
       client->host_shown = w[0] == 0;
+      // Optional IDNP word 1: the phone is thermally constrained.
+      if (w[0] == 1) home_cores::hot.store(w[1] == 1, std::memory_order_relaxed);
       pthread_mutex_unlock(&g_lock);
       continue;
     } else if (magic == kCursorOptInMagic) {

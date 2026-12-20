@@ -18,6 +18,7 @@
 
 #include "loader.h"
 #include "isa_stats.h"
+#include "code_misses.h"
 #include "shm.h"
 #include <time.h>
 #include "lock.h"
@@ -116,6 +117,7 @@ bool generic_pac(mcontext_t& m, unsigned rm, unsigned rn, unsigned rd) {
 // plain form and go on being done in software.
 plain_forms::CodeRanges g_ranges;
 Lock g_ranges_lock;
+CodeMissCache g_misses;
 
 plain_forms::Lacks lacks() {
   return {g_address_pac, g_rcpc, g_cntpct.load(std::memory_order_relaxed)};
@@ -128,7 +130,11 @@ bool rewrite_page(uint64_t pc) {
   if (!l.address_pac && !l.rcpc && !l.cntpct) return false;
   Hold hold(g_ranges_lock);
   const int hit = g_ranges.find(pc);
-  if (hit < 0) return false;
+  if (hit < 0) {
+    g_misses.remember_locked(pc);
+    stats->range_miss.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
   const uint64_t page = vm::round_down(pc), page_end = page + vm::kPage;
   // Runs of sections are written each for itself: what lies between them may not even be mapped.
   bool done = false;
@@ -327,12 +333,14 @@ static uint64_t host_frequency() {
 
 void note_image(uint64_t header, uint64_t len) {
   Hold hold(g_ranges_lock);
+  g_misses.clear_locked();
   g_ranges.forget(header, header + len);
   plain_forms::each_code_section(header, len, [](uint64_t lo, uint64_t hi) { g_ranges.add(lo, hi); });
 }
 
 void note_copy(uint64_t src, uint64_t dst, uint64_t len) {
   Hold hold(g_ranges_lock);
+  g_misses.clear_locked();
   g_ranges.copy(src, dst, len);
 }
 
@@ -345,6 +353,7 @@ void reset_after_fork() { new (&g_ranges_lock) Lock(); }  // (the lock may be an
 
 void forget_all() {
   reset_after_fork();
+  g_misses.clear_locked();
   g_ranges.count = 0;
 }
 
@@ -360,6 +369,10 @@ static bool counted(std::atomic<uint64_t>& counter, bool handled) {
 }
 
 static bool timed_rewrite(uint64_t pc) {
+  if (g_misses.missed(pc)) {
+    stats->cache_hit.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
   const uint64_t start = monotonic_ns();
   const bool patched = rewrite_page(pc);
   stats->rewrite_ns.fetch_add(monotonic_ns() - start, std::memory_order_relaxed);

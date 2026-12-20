@@ -14,12 +14,14 @@ struct Stats {
   std::atomic<uint64_t> patched{}, words{}, saved{}, rewrite_ns{};
   std::atomic<uint64_t> pac{}, pacga{}, jscvt{}, sha3{}, ldapr{};
 
+  std::atomic<uint64_t> range_miss{}, cache_hit{};
+
   void report() const {
     auto read = [](const auto& n) { return static_cast<unsigned long long>(n.load(std::memory_order_relaxed)); };
     logf("ikernel: ISA cumulative: page traps %llu, words %llu, bytes skipped %llu, rewrite us %llu, "
-         "emulated PAC %llu PACGA %llu JSCVT %llu SHA3 %llu LDAPR %llu",
+         "emulated PAC %llu PACGA %llu JSCVT %llu SHA3 %llu LDAPR %llu, range misses %llu cached %llu",
          read(patched), read(words), read(saved), read(rewrite_ns) / 1000,
-         read(pac), read(pacga), read(jscvt), read(sha3), read(ldapr));
+         read(pac), read(pacga), read(jscvt), read(sha3), read(ldapr), read(range_miss), read(cache_hit));
   }
 };
 inline Stats* stats = nullptr;

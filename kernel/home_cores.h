@@ -18,6 +18,8 @@
 namespace idroid::home_cores {
 
 inline std::atomic<uint32_t>* until;  // in the shared arena, null unless requested
+// Only read by the host input process before arming the shared deadline.
+inline std::atomic<bool> hot{false};
 constexpr uint32_t kLimitMs = 80;
 
 inline uint32_t now_ms() {
@@ -31,7 +33,7 @@ inline uint32_t remaining(uint32_t end, uint32_t now) {
 }
 
 inline void begin() {
-  if (!until) return;
+  if (!until || hot.load(std::memory_order_relaxed)) return;
   until->store(now_ms() + kLimitMs);
   shm::futex_wake_all(until);
 }

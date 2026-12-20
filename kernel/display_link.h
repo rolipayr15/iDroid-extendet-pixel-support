@@ -89,6 +89,7 @@ enum {
   kDisplayShowingHidden = 1u << 0,    // of 'IDSH''s last word, as the two after it
   kDisplayTellsGlassTimes = 1u << 1,
   kDisplayPacesFrames = 1u << 2,
+  kDisplayHot = 1u << 3,  // IDSH: avoid transient boosts while thermally constrained
 };
 
 enum { kDisplayVersion = 1 };

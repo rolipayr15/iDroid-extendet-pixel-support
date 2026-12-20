@@ -549,9 +549,12 @@ class Host {
       worst_copy = std::max(worst_copy, copied - ready);
       worst_release = std::max(worst_release, end - copied);
       if (++count < 2 || end - since < 1000) return;
+      timespec cpu{};
+      clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &cpu);
+      const double cpu_ms = cpu.tv_sec * 1000.0 + cpu.tv_nsec / 1e6;
       say("swaps: %u frames, mean wait %.2f ms, copy %.2f ms, release %.2f ms; "
-          "max copy %.2f ms, max release %.2f ms, mono %.0f ms",
-          count, wait / count, copy / count, release / count, worst_copy, worst_release, end);
+          "max copy %.2f ms, max release %.2f ms, mono %.0f ms, process CPU %.0f ms",
+          count, wait / count, copy / count, release / count, worst_copy, worst_release, end, cpu_ms);
       *this = {};
     }
   };
@@ -3724,7 +3727,7 @@ class Host {
       }
     }
     if (work.period && g_frame_hint)
-      frame_hint_.report(work.actual, work.period, work.drawn, placement_fd_ >= 0);
+      frame_hint_.report(work.actual, work.period, work.drawn, placement_fd_ >= 0, display_out_->hot());
   }
 
   // The display shows no surface, where it showed one. `why` for the log, null for none.

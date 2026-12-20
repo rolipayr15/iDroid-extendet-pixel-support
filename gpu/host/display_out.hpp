@@ -68,6 +68,7 @@ class DisplayOut {
   uint32_t height() const { return height_; }
   int64_t display_period_ns() const { return display_period_ns_.load(std::memory_order_relaxed); }
 
+  bool hot() const { return hot_.load(std::memory_order_relaxed); }
   // Whether the app shows what is presented now.
   bool showing() const { return gate_.showing(); }
 
@@ -573,6 +574,7 @@ class DisplayOut {
           paces_frames_ = compatible && (p.d & kDisplayPacesFrames) != 0;
           // 重新取得显示层后从首帧开始计时，同一层的重复通知保留当前统计。
           if (showing && !showing_) reset_counts_locked(0);
+          hot_.store(compatible && (p.d & kDisplayHot), std::memory_order_relaxed);
           showing_ = showing;
           hidden_by_app_ = DisplayGate::is_hidden_showing(compatible, showing, p.d, kDisplayShowingHidden);
           sync_gate_locked();
@@ -633,6 +635,7 @@ class DisplayOut {
   AImageReader* next_reader_ = nullptr;
   std::condition_variable image_released_;
   int link_ = -1;
+  std::atomic<bool> hot_{false};
   bool showing_ = false;
   bool hidden_by_app_ = false;  // compatible app explicitly sent kDisplayShowing(0)
   bool release_fences_ = false;

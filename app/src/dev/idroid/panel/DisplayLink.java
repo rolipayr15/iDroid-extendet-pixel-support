@@ -35,6 +35,7 @@ final class DisplayLink {
         if (LOADED && owner == view) suspendNative();
     }
 
+    static native void setHot(boolean hot);
     private static native void suspendNative();
     static native long[] readFrameStats(boolean reset);
 
