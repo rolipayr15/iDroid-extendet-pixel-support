@@ -93,7 +93,8 @@ func send() {
 		check(filepath.Walk(base, func(p string, i os.FileInfo, e error) error {
 			check(e)
 			m := i.Mode()
-			if m&os.ModeSocket != 0 {
+			// Guest services recreate sockets and FIFOs (including iDroidInbox/.wake) at startup.
+			if m&(os.ModeSocket|os.ModeNamedPipe) != 0 {
 				return nil
 			}
 			h := Entry{Path: p, Mode: m, Size: i.Size(), Time: i.ModTime().UnixNano()}

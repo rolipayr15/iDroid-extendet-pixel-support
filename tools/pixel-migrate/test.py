@@ -21,13 +21,23 @@ with tempfile.TemporaryDirectory() as d:
         disk.write(b"start")
         disk.seek(size-3)
         disk.write(b"end")
-    data = subprocess.check_output([worker,"send"],cwd=src)
+    inbox = Path("root/private/var/mobile/Media/iDroidInbox")
+    (src/inbox).mkdir(parents=True)
+    os.mkfifo(src/inbox/".wake")
+    os.mkfifo(src/"root/idroid-clip-in")
+    (src/inbox/"payload").write_bytes(b"keep")
+    (src/"root/.wake").write_bytes(b"ordinary file")
+    data = subprocess.check_output([worker,"send"],cwd=src,timeout=10)
     assert len(data)<1500000
     def load(b):
         return subprocess.run([worker,"receive"],cwd=dst,input=b,stderr=subprocess.PIPE)
     assert load(data[:-16]).returncode != 0 and not list(dst.iterdir())
     load(data).check_returncode()
     assert load(data).returncode != 0
+    assert not (dst/inbox/".wake").exists() and not (dst/"root/idroid-clip-in").exists()
+    assert (src/inbox/".wake").is_fifo()
+    assert (dst/inbox/"payload").read_bytes() == b"keep"
+    assert (dst/"root/.wake").read_bytes() == b"ordinary file"
     copy=dst/"root/sbin/launchd"
     assert file.read_bytes()==copy.read_bytes() and copy.stat().st_mode==file.stat().st_mode
     assert os.getxattr(copy,"user.idroid.test")==b"test"

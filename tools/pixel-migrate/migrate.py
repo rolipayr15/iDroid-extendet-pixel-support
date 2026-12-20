@@ -16,7 +16,7 @@ import urllib.request
 OLD, NEW = 'dev.idroid.panel', 'dev.idroid.pixel'
 SRC = 'fcfbb5dd17a2d5e18e3f730002359be670a4fe24389782486e1a9ee6ee555ee1'
 APK = 'cb19ddc8a33fdff290c1ea934c9dcca406b9f5f6099c134672ed4131dd3d1cc4'
-WORKER = 'bb835bcc8d2ff4712fce2ff82d10247875e398ac67fb2a9196e262f8f63f6e86'
+WORKER = 'b53cea542a963d1a74ba472a60f393b18f0fea995dfb1fb5bde9c4871c1e1059'
 URL = 'https://github.com/rolipayr15/iDroid-extendet-pixel-support/releases/download/pixel-0.11.0-959b989/'
 HERE = Path(__file__).resolve().parent
 ADB = shutil.which('adb') or shutil.which('adb', path=str(HERE))
@@ -101,7 +101,7 @@ def shell(cmd, data=b''):
     return adb('shell', '-T', cmd, data=data)
 
 def assets():
-    return (('iDroid-959b989.apk', APK), ('pixel-copy-arm64', WORKER))
+    return (('iDroid-959b989.apk', APK), ('pixel-copy-arm64-v2', WORKER))
 
 def fetch(name, digest, offline=False):
     local = HERE / name

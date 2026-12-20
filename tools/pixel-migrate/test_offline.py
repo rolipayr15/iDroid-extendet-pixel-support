@@ -44,7 +44,7 @@ class Offline(unittest.TestCase):
         download.side_effect = [io.BytesIO(b'apk'), io.BytesIO(b'bad'), io.BytesIO(b'worker')]
         with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
             migrate.main(['--download'])
-        self.assertFalse((self.root / 'pixel-copy-arm64').exists())
+        self.assertFalse((self.root / 'pixel-copy-arm64-v2').exists())
         migrate.main(['--download'])
         self.assertEqual(download.call_count, 3)
 
