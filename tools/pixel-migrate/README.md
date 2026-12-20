@@ -4,12 +4,18 @@
 
 ## На Pixel без компьютера
 
-Подключись к доверенной сети Wi-Fi. Установи [Termux](https://f-droid.org/packages/com.termux/) и разреши ему доступ к сети. В Termux выполни
+Сначала используй мобильный интернет. Установи [Termux](https://f-droid.org/packages/com.termux/) и разреши ему доступ к сети. В Termux выполни
 
 ```sh
 pkg install python android-tools curl
 curl -fL https://github.com/rolipayr15/iDroid-extendet-pixel-support/releases/download/pixel-0.11.0-959b989/migrate.py -o migrate.py
-python migrate.py --phone
+python migrate.py --download
+```
+
+Дождись сообщения «Файлы готовы». Скрипт проверяет SHA-256 обоих файлов и повторно скачивает только повреждённые или отсутствующие. Подключись к доверенной сети Wi-Fi. Доступ в интернет больше не нужен. Оставь загруженные файлы рядом со скриптом и выполни
+
+```sh
+python migrate.py --phone --offline
 ```
 
 1. В параметрах разработчика включи беспроводную отладку. Открой настройки и Termux одновременно на разделённом экране.

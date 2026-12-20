@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Для переноса на Pixel запустите в Termux python migrate.py --phone."""
+import argparse
+import tempfile
 import hashlib
 from pathlib import Path
 import secrets
@@ -50,17 +52,33 @@ def adb(*args, data=b''):
 def shell(cmd, data=b''):
     return adb('shell', '-T', cmd, data=data)
 
-def fetch(name, digest):
+def assets():
+    return (('iDroid-959b989.apk', APK), ('pixel-copy-arm64', WORKER))
+
+def fetch(name, digest, offline=False):
     local = HERE / name
     if local.is_file():
         data = local.read_bytes()
-    else:
-        print('Скачиваю', name, flush=True)
-        with urllib.request.urlopen(URL+name, timeout=90) as response:
-            data = response.read(128 * 1024 * 1024)
+        if hashlib.sha256(data).hexdigest() == digest:
+            return data
+        del data
+    if offline:
+        raise RuntimeError(f'{name} отсутствует или повреждён. С интернетом выполни python {Path(sys.argv[0]).name} --download')
+    print('Скачиваю', name, flush=True)
+    with urllib.request.urlopen(URL+name, timeout=90) as response:
+        data = response.read(128 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != digest:
-        raise RuntimeError('SHA-256 mismatch: '+name)
+        raise RuntimeError('Не совпадает SHA-256: '+name)
+    with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+        staged = Path(tmp) / name
+        staged.write_bytes(data)
+        staged.replace(local)
     return data
+
+def prepare(offline):
+    for name, digest in assets():
+        fetch(name, digest, offline=offline)
+        print('SHA-256 проверен:', name, flush=True)
 
 def verify(pkg, digest):
     path = shell('pm path '+pkg)
@@ -71,29 +89,39 @@ def verify(pkg, digest):
         raise RuntimeError('Другая версия APK. Останавливаюсь без замены '+pkg)
     shell('run-as '+pkg+' id')
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--download', action='store_true', help='Скачать и проверить файлы без ADB')
+    modes.add_argument('--offline', action='store_true', help='Использовать только локальные файлы')
+    parser.add_argument('--phone', action='store_true', help='Подключить ADB через Termux')
+    args = parser.parse_args(argv)
+    if args.download:
+        prepare(False)
+        print('Файлы готовы. Подключись к Wi-Fi и выполни python', Path(sys.argv[0]).name, '--phone --offline')
+        return
+    if args.offline:
+        prepare(True)
     if not ADB:
         raise RuntimeError('Не найден adb. В Termux выполни pkg install android-tools.')
-    if '--phone' in sys.argv:
+    if args.phone:
         connect_phone()
     if adb('get-state') != 'device' or shell('am get-current-user') != '0':
         raise RuntimeError('Проверь подключение ADB в основном профиле телефона.')
     verify(OLD,SRC)
     if 'package:'+NEW not in shell('pm list packages '+NEW).splitlines():
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            apk = Path(d)/'iDroid-959b989.apk'
-            apk.write_bytes(fetch(apk.name, APK))
-            print('Устанавливаю iDroid Pixel рядом с iDroid. Не открывай приложения до конца переноса.',flush=True)
-            result=adb('install','--no-incremental',str(apk))
-            print(result)
-            if 'Success' not in result:
-                raise RuntimeError('Install failed')
+        name, digest = assets()[0]
+        fetch(name, digest, offline=args.offline)
+        print('Устанавливаю iDroid Pixel рядом с iDroid. Не открывай приложения до конца переноса.',flush=True)
+        result=adb('install','--no-incremental',str(HERE / name))
+        print(result)
+        if 'Success' not in result:
+            raise RuntimeError('Install failed')
     verify(NEW,APK)
     print('Оба APK проверены. Проверяю данные iOS.',flush=True)
     shell('run-as '+OLD+' sh -c "test -s files/root/sbin/launchd && test -s files/disks/disk0s1"')
     shell('run-as '+NEW+' sh -c "test ! -e files/root && test ! -e files/disks && test ! -e files/device"')
-    worker=fetch('pixel-copy-arm64',WORKER)
+    worker = fetch(*assets()[1], offline=args.offline)
     print('Перед переносом сохрани работу в iOS.')
     if input('Остановить оба приложения и скопировать iOS на телефоне? [y/N] ').strip().lower()!='y':
         return
@@ -138,5 +166,4 @@ if __name__=='__main__':
     finally:
         if serial:
             subprocess.run([ADB, 'disconnect', serial], check=False)
-        if '--phone' in sys.argv:
             print('Отключи беспроводную отладку. В её настройках можно удалить сопряжение Termux.')
