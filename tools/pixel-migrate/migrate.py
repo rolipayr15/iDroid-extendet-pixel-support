@@ -8,6 +8,8 @@ from pathlib import Path
 import secrets
 import shutil
 import subprocess
+import re
+import builtins
 import sys
 import urllib.request
 
@@ -20,6 +22,42 @@ HERE = Path(__file__).resolve().parent
 ADB = shutil.which('adb') or shutil.which('adb', path=str(HERE))
 
 serial = None
+LOG = None
+LATEST = '9aebafbd3c640890c98eab6b43db3cc49b0d43004405cdb50e63d625449d33aa'
+
+def print(*values, **kwargs):
+    builtins.print(*values, **kwargs)
+    if LOG:
+        message = ' '.join(map(str, values))
+        message = re.sub(r'127[.]0[.]0[.]1:[0-9]+', 'localhost', message)
+        builtins.print(message, file=LOG, flush=True)
+
+def inspect(pkg):
+    print('Проверяю', pkg, flush=True)
+    script = """for p in root disks device setup-by-script; do
+      if [ -e files/$p ] || [ -L files/$p ]; then echo "$p"; fi
+    done
+    if [ -s files/root/sbin/launchd ]; then echo launchd; fi
+    if [ -s files/disks/disk0s1 ]; then echo disk0s1; fi
+    echo checked"""
+    found = set(shell("run-as "+pkg+" sh -c '"+script+"'").splitlines())
+    if 'checked' not in found:
+        raise RuntimeError('Не удалось проверить '+pkg)
+    found.remove('checked')
+    print(pkg, ', '.join(sorted(found)) or 'файлы iOS не найдены')
+    return found
+
+def check_data():
+    source, target = inspect(OLD), inspect(NEW)
+    required = {'launchd', 'disk0s1'}
+    if required | {'setup-by-script'} <= target:
+        print('В iDroid Pixel уже есть система, диск и отметка переноса. Копирование пропущено.')
+        return False
+    if target:
+        raise RuntimeError('В iDroid Pixel уже есть данные. Ничего не перезаписываю.')
+    if not required <= source:
+        raise RuntimeError('В старом iDroid не найдены оба компонента iOS.')
+    return True
 
 def loopback(value):
     s = value.strip()
@@ -41,12 +79,22 @@ def connect_phone():
     subprocess.run([ADB, 'connect', target], check=True)
     serial = target
 
-def adb(*args, data=b''):
+def adb(*args, data=b'', progress=False):
     cmd = [ADB] + (['-s',serial] if serial else []) + list(args)
-    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE)
+    if progress:
+        with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, errors='replace') as proc:
+            ok = False
+            for line in proc.stdout:
+                print(line.rstrip(), flush=True)
+                ok |= line.startswith('PIXEL_IMPORT_OK ')
+            if proc.wait() or not ok:
+                raise RuntimeError('Перенос прерван. См. вывод выше.')
+            return 'PIXEL_IMPORT_OK'
+    p = subprocess.run(cmd, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out = p.stdout.decode('utf-8', 'replace').strip()
     if p.returncode:
-        raise RuntimeError(' '.join(cmd[1:]) + '\n' + out)
+        raise RuntimeError(' '.join(args) + '\n' + out + '\n' + p.stderr.decode('utf-8','replace')[-2500:])
     return out
 
 def shell(cmd, data=b''):
@@ -85,7 +133,9 @@ def verify(pkg, digest):
     if not path.startswith('package:') or not path.endswith('/base.apk') or '\n' in path:
         raise RuntimeError('Не найден единственный установленный APK '+pkg)
     import shlex
-    if shell('sha256sum '+shlex.quote(path[8:])).split()[0] != digest:
+    actual = shell('sha256sum '+shlex.quote(path[8:])).split()[0]
+    print(pkg, 'SHA-256', actual)
+    if actual != digest and not (pkg == NEW and actual == LATEST):
         raise RuntimeError('Другая версия APK. Останавливаюсь без замены '+pkg)
     shell('run-as '+pkg+' id')
 
@@ -95,13 +145,19 @@ def main(argv=None):
     modes.add_argument('--download', action='store_true', help='Скачать и проверить файлы без ADB')
     modes.add_argument('--offline', action='store_true', help='Использовать только локальные файлы')
     parser.add_argument('--phone', action='store_true', help='Подключить ADB через Termux')
+    modes.add_argument('--check', action='store_true', help='Только проверка без установки и копирования')
+    modes.add_argument('--worker', action='store_true', help='Подготовить только программу копирования')
     args = parser.parse_args(argv)
+    if args.worker:
+        fetch(*assets()[1])
+        print('Программа копирования проверена.')
+        return
     if args.download:
         prepare(False)
         print('Файлы готовы. Подключись к Wi-Fi и выполни python', Path(sys.argv[0]).name, '--phone --offline')
         return
     if args.offline:
-        prepare(True)
+        fetch(*assets()[1], offline=True)
     if not ADB:
         raise RuntimeError('Не найден adb. В Termux выполни pkg install android-tools.')
     if args.phone:
@@ -110,6 +166,9 @@ def main(argv=None):
         raise RuntimeError('Проверь подключение ADB в основном профиле телефона.')
     verify(OLD,SRC)
     if 'package:'+NEW not in shell('pm list packages '+NEW).splitlines():
+        if args.check:
+            inspect(OLD)
+            raise RuntimeError('iDroid Pixel не найден в основном профиле.')
         name, digest = assets()[0]
         fetch(name, digest, offline=args.offline)
         print('Устанавливаю iDroid Pixel рядом с iDroid. Не открывай приложения до конца переноса.',flush=True)
@@ -119,14 +178,19 @@ def main(argv=None):
             raise RuntimeError('Install failed')
     verify(NEW,APK)
     print('Оба APK проверены. Проверяю данные iOS.',flush=True)
-    shell('run-as '+OLD+' sh -c "test -s files/root/sbin/launchd && test -s files/disks/disk0s1"')
-    shell('run-as '+NEW+' sh -c "test ! -e files/root && test ! -e files/disks && test ! -e files/device"')
+    if not check_data():
+        return
+    if args.check:
+        print('Источник найден, назначение свободно. Проверка окончена без копирования.')
+        return
     worker = fetch(*assets()[1], offline=args.offline)
     print('Перед переносом сохрани работу в iOS.')
     if input('Остановить оба приложения и скопировать iOS на телефоне? [y/N] ').strip().lower()!='y':
         return
     for pkg in (OLD,NEW):
         shell('am force-stop '+pkg)
+    if not check_data():
+        return
     sizes = shell('run-as '+OLD+' du -sk files/root files/disks').splitlines()
     need = sum(int(line.split()[0]) for line in sizes)
     free=int(shell('df -k /data').splitlines()[-1].split()[3])
@@ -146,9 +210,11 @@ def main(argv=None):
         print('Копирую данные на телефоне. Не закрывай терминал и не отключай отладку.',flush=True)
         send="run-as "+OLD+" sh -c 'cd files && ../"+name+" send'"
         receive="run-as "+NEW+" sh -c 'mkdir -p files && cd files && ../"+name+" receive'"
-        result=shell(send+' | '+receive)
+        result=adb('shell', '-T', send+' | '+receive, progress=True)
         if 'PIXEL_IMPORT_OK' not in result:
             raise RuntimeError(result)
+        if not {'launchd','disk0s1','setup-by-script'} <= inspect(NEW):
+            raise RuntimeError('Не удалось подтвердить перенос.')
         print('Готово. Теперь можно открыть iDroid Pixel. Старая установка и её данные сохранены.')
     finally:
         for pkg in installed:
@@ -159,6 +225,10 @@ def main(argv=None):
 
 if __name__=='__main__':
     try:
+        if '--phone' in sys.argv:
+            path = HERE / 'pixel-migration.log'
+            LOG = path.open('a', encoding='utf-8')
+            print('--- Новый запуск. Журнал', path.name, '---')
         main()
     except Exception as e:
         print('Остановлено:',e,file=sys.stderr)

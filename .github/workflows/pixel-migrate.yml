@@ -34,3 +34,4 @@ jobs:
           python3 migrate.py --download
           python3 -c 'import migrate; migrate.prepare(True)'
           gh release upload pixel-0.11.0-959b989 migrate.py --clobber
+          gh release upload pixel-0.11.0-bacc12b migrate.py --clobber
