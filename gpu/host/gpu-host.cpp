@@ -535,10 +535,10 @@ class Host {
     return true;
   }
 
-  // Per display connection, in milliseconds. -v separates time waiting for the
-  // producer from the window copy and posting the release.
+  // Per display connection. Summarize released swaps after replying to the
+  // compositor so log writes do not delay the reply. No verbose tracing needed.
   struct SwapTimes {
-    double since = 0, wait = 0, copy = 0, release = 0;
+    double since = 0, wait = 0, copy = 0, release = 0, worst_copy = 0, worst_release = 0;
     unsigned count = 0;
 
     void note(double start, double ready, double copied, double end) {
@@ -546,9 +546,12 @@ class Host {
       wait += ready - start;
       copy += copied - ready;
       release += end - copied;
+      worst_copy = std::max(worst_copy, copied - ready);
+      worst_release = std::max(worst_release, end - copied);
       if (++count < 2 || end - since < 1000) return;
-      say("swaps: %u frames, mean wait %.2f ms, copy %.2f ms, release %.2f ms",
-          count, wait / count, copy / count, release / count);
+      say("swaps: %u frames, mean wait %.2f ms, copy %.2f ms, release %.2f ms; "
+          "max copy %.2f ms, max release %.2f ms, mono %.0f ms",
+          count, wait / count, copy / count, release / count, worst_copy, worst_release, end);
       *this = {};
     }
   };
@@ -579,6 +582,7 @@ class Host {
           sizeof rq + rq.struct_in_size != static_cast<size_t>(n))
         break;
       FrameWork work;
+      double start = 0, ready = 0, copied_at = 0, released_at = 0;
       gpulink::Reply rp = {};
       struct_out.clear();
       int pass_fd = -1;
@@ -656,8 +660,7 @@ class Host {
             perf_.boost_tid(static_cast<int32_t>(syscall(SYS_gettid)), -8, true);
           }
           uint64_t now = 0;
-          const double start = g_verbose ? trace_now_ms() : 0;
-          double ready = 0, copied_at = 0;
+          start = trace_now_ms();
           std::optional<FrameTrace> frame;
           if (g_trace_frames)
             frame.emplace(say, record_now_ns, "swap", static_cast<uint32_t>(rq.in[0]), rq.in[1],
@@ -678,7 +681,7 @@ class Host {
                 return true;
               },
               [&](uint64_t* copied) {
-                if (g_verbose) ready = trace_now_ms();
+                ready = trace_now_ms();
                 // The copy runs behind the frame's render on the GPU, so it waits as long as the
                 // render's event would have (in[5]) and the copy's own time after it.
                 RgfxPresentSurfaceWait signal = {};
@@ -699,19 +702,15 @@ class Host {
                 return ok;
               },
               [&] {
-                if (g_verbose) copied_at = trace_now_ms();
+                copied_at = trace_now_ms();
                 return display_signal(rq.in[6], rq.in[7]) == kIOReturnSuccess;
               });
           // A declined picture whose render's wait failed is the failed wait it was before the
           // present went first: the kernel logs it and presents on its own.
           if (result == gpulink::SwapResult::Panel && unwaited) result = gpulink::SwapResult::WaitFailed;
           rp.out[0] = static_cast<uint64_t>(result);
-          // Read -v's end before any log write and finish the frame trace before the -v
-          // summary, so neither log's formatting is charged to a release interval.
-          const double end = g_verbose && result == gpulink::SwapResult::Released ? trace_now_ms() : 0;
+          if (result == gpulink::SwapResult::Released) released_at = trace_now_ms();
           if (frame) frame->finish(static_cast<uint64_t>(result));
-          if (g_verbose && result == gpulink::SwapResult::Released)
-            swaps.note(start, ready, copied_at, end);
           break;
         }
         case gpulink::kPresent: {
@@ -793,6 +792,7 @@ class Host {
       // Let the compositor reclaim the surface and queue the next frame before
       // any performance-service IPC, /proc scans or sorting on this same thread.
       if (work.actual) report_frame(work);
+      if (released_at) swaps.note(start, ready, copied_at, released_at);
     }
     if (peer) {
       {

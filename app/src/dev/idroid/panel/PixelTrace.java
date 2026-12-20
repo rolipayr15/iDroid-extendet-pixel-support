@@ -16,7 +16,7 @@ final class PixelTrace {
             + "t windowMs cpuMs thermal saver connected panelOn requestedHz displayHz linkFrames"
             + " submitted superseded unavailable glass missingFence nonIncreasing intervals"
             + " p50ms p95ms p99ms maxUs over25ms over50ms readyToGlassMeanUs"
-            + " width height gpuLink layer shown hidden suspended generation\n";
+            + " width height gpuLink layer shown hidden suspended generation power alphaPermille\n";
     private static long cpu;
 
     private static void append(String line) {

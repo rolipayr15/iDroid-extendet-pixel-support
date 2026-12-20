@@ -196,6 +196,8 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         });
     }
 
+    private volatile boolean phoneStopped;
+
     private boolean retainPhoneSurface() {
         return Build.VERSION.SDK_INT >= 34 && phoneDisplayPrefs != null && DisplayLink.LOADED;
     }
@@ -203,7 +205,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     // Keep ownership of the layer, but gate new GPU presents while backgrounded.
     void phoneForeground(boolean active) {
         if (!retainPhoneSurface()) return;
+        phoneStopped = !active;
+        if (!active && ticking) {
+            Choreographer.getInstance().removeFrameCallback(tick);
+            ticking = false;
+        }
         synchronized (lock) {
+            if (active) downSince = SystemClock.uptimeMillis();
             if (!surfaceReady || externalHolder != null) return;
         }
         if (!active) {
@@ -595,6 +603,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         if (!hasExternal) {
             DisplayLink.surface(this, holder.getSurface());
+            if (phoneStopped) DisplayLink.suspend(this);
             color.target(this);
             syncCursorLayer();
             placeLayer();
@@ -916,6 +925,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void draw() {
+        if (phoneStopped) return;
         synchronized (drawLock) {  // the link's thread, the main one and a boot's all draw
             float alpha;
             boolean byFrame;
@@ -1259,6 +1269,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     /** Keeps the picture moving while the animation tells its story or fades, or may soon start. */
     private void keepMoving() {
+        if (phoneStopped) return;
         boolean moving;
         synchronized (lock) {
             long now = SystemClock.uptimeMillis();

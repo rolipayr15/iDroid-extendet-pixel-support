@@ -162,6 +162,7 @@ struct Out{
 };
 int64_t display_clamp_period_ns(int64_t a,uint64_t){return a;}
 struct RgfxPresentSurfaceWait;
+struct FrameWork {};
 struct Host{
  Out out;
  Out* display_out_=&out;
@@ -175,26 +176,27 @@ HOST_TESTS = r"""
 };
 int main(){
  Host h;
+ FrameWork work;
  const uint64_t old=h.hide_epoch_.load();
  uint64_t copied=0;
- assert(h.present(0,&copied,1,8333333,old,17,123456)==kIOReturnSuccess);
+ assert(h.present(work,0,&copied,1,8333333,old,17,123456)==kIOReturnSuccess);
  const unsigned after_hide=posts;
  assert(after_hide==1 && !h.out.visible);
- const auto stale=h.present(7,&copied,1,8333333,old,17,123456);
+ const auto stale=h.present(work,7,&copied,1,8333333,old,17,123456);
  assert(stale==kIOReturnUnsupported && posts==after_hide && shows==0 &&
         "pre-hide requests must never re-show the old source");
- assert(h.present(8,&copied,1,8333333,h.hide_epoch_.load(),17,123456)==kIOReturnSuccess);
+ assert(h.present(work,8,&copied,1,8333333,h.hide_epoch_.load(),17,123456)==kIOReturnSuccess);
  assert(posts==after_hide+1 && shows==1);
 }
 """
 
 
 def host_program(source):
-    method = function(source, '  int32_t present(uint32_t surface,')
+    method = function(source, '  int32_t present(FrameWork& work, uint32_t surface,')
     # Real lifecycle/pacing/publishing prefix, before copy-wait/reporting machinery.
     end = method.index('    const uint64_t seqno = stage.posted(post_present(surface, signal));')
     prefix = method[:end]
-    prefix += ('    stage.posted(post_present(surface));\n    (void)since_ns;\n    (void)render_ms;\n'
+    prefix += ('    (void)work; stage.posted(post_present(surface));\n    (void)since_ns;\n    (void)render_ms;\n'
                '    (void)signal;\n    return kIOReturnSuccess;\n  }\n')
     return HOST_SETUP + prefix + HOST_TESTS
 

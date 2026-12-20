@@ -1326,7 +1326,7 @@ JNIEXPORT jlongArray JNICALL Java_dev_idroid_panel_DisplayLink_readFrameStats(JN
                   s.intervals, 0, 0, 0, s.worst_ns / 1000, s.over25, s.over50,
                   s.ready_samples ? s.ready_ns / s.ready_samples / 1000 : -1,
                   g_frame_width, g_frame_height, g_client >= 0, g_layer != NULL,
-                  g_layer_shown, g_hidden, g_suspended, g_generation};
+                  g_layer_shown, g_hidden, g_suspended, g_generation, g_shown, (jlong)(1000 * g_alpha)};
   g_submitted = g_superseded = g_unavailable = 0;
   pthread_mutex_unlock(&g_client_lock);
   pthread_mutex_unlock(&g_lock);
