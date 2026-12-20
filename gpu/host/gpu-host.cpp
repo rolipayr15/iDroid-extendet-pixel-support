@@ -399,6 +399,10 @@ constexpr int kPresentDrawnMs = 50;
 constexpr int kPresentDrawnPanVkMs = 250;
 
 class Host {
+  struct FrameWork {
+    int64_t actual = 0, period = 0;
+    bool drawn = false;
+  };
  public:
   // The listener handles the scan so reading /proc never holds up a present.
   int placement_fd() const { return placement_fd_; }
@@ -574,6 +578,7 @@ class Host {
           rq.scalars_out > gpulink::kScalars ||
           sizeof rq + rq.struct_in_size != static_cast<size_t>(n))
         break;
+      FrameWork work;
       gpulink::Reply rp = {};
       struct_out.clear();
       int pass_fd = -1;
@@ -680,7 +685,7 @@ class Host {
                 signal.event_obj_id = display_event(rq.in[3]);
                 signal.value = rq.in[4];
                 signal.timeout_ms = static_cast<uint32_t>(rq.in[5]);
-                const bool ok = present(static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2], epoch,
+                const bool ok = present(work, static_cast<uint32_t>(rq.in[0]), copied, rq.in[1], rq.in[2], epoch,
                                         rq.scalars_in == 10 ? static_cast<uint32_t>(rq.in[8]) : 0,
                                         rq.scalars_in == 10 ? rq.in[9] : 0,
                                         frame ? &*frame : nullptr,
@@ -717,7 +722,7 @@ class Host {
             frame->mark(FrameTrace::Ready);  // no producer wait in this request
           }
           rp.scalars_out = 1;
-          rp.result = present(static_cast<uint32_t>(rq.in[0]), &rp.out[0], rq.scalars_in > 1 ? rq.in[1] : 0,
+          rp.result = present(work, static_cast<uint32_t>(rq.in[0]), &rp.out[0], rq.scalars_in > 1 ? rq.in[1] : 0,
                               rq.scalars_in > 2 ? rq.in[2] : 0, hide_epoch_.load(std::memory_order_relaxed),
                               rq.scalars_in > 3 ? static_cast<uint32_t>(rq.in[3]) : 0,
                               rq.scalars_in > 4 ? rq.in[4] : 0, frame ? &*frame : nullptr);
@@ -785,6 +790,9 @@ class Host {
       }
       rp.struct_out_size = static_cast<uint32_t>(struct_out.size());
       if (!send_packet(fd, rp, struct_out, pass_fd)) break;
+      // Let the compositor reclaim the surface and queue the next frame before
+      // any performance-service IPC, /proc scans or sorting on this same thread.
+      if (work.actual) report_frame(work);
     }
     if (peer) {
       {
@@ -3632,7 +3640,7 @@ class Host {
   // the device shows the present no sooner than a command buffer that signals it is submitted
   // to the GPU, or the event reaches it, or its timeout passes (RgfxPresentSurfaceWait).
   // `render_ms` is how long its render may take before the copy's own wait starts.
-  int32_t present(uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns,
+  int32_t present(FrameWork& work, uint32_t surface, uint64_t* copied, uint64_t since_ns, uint64_t period_ns,
                   uint64_t epoch, uint32_t swap, uint64_t not_before_ns, FrameTrace* frame = nullptr,
                   int render_ms = 0, const RgfxPresentSurfaceWait* signal = nullptr) {
     *copied = 0;
@@ -3701,7 +3709,12 @@ class Host {
     // Placement also needs the measured work when performance hints are disabled.
     const uint64_t now = since_ns ? record_now_ns() : 0;
     const int64_t actual_ns = now > since_ns ? static_cast<int64_t>(now - since_ns) : 0;
-    if (perf_.refresh_due(actual_ns)) {
+    work = {actual_ns, static_cast<int64_t>(period_ns), drawn};
+    return kIOReturnSuccess;
+  }
+
+  void report_frame(FrameWork work) {
+    if (perf_.refresh_due(work.actual)) {
       if (placement_fd_ < 0) {
         apply_placement();
       } else {
@@ -3710,9 +3723,8 @@ class Host {
         (void)write(placement_fd_, &request, sizeof request);
       }
     }
-    if (actual_ns && period_ns && g_frame_hint)
-      frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0);
-    return kIOReturnSuccess;
+    if (work.period && g_frame_hint)
+      frame_hint_.report(work.actual, work.period, work.drawn, placement_fd_ >= 0);
   }
 
   // The display shows no surface, where it showed one. `why` for the log, null for none.

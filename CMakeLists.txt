@@ -70,3 +70,11 @@ add_executable(ikernel
 )
 target_include_directories(ikernel PRIVATE kernel)
 target_link_options(ikernel PRIVATE -static)
+
+# Tune instruction scheduling for Tensor G2's middle cluster without raising
+# the ISA baseline of code shared with the A55 cores.
+if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+  target_compile_options(ikernel PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-mtune=cortex-a78>)
+  set_source_files_properties(kernel/iosurface.cpp kernel/scaler.cpp kernel/hostlink.cpp
+                              kernel/gpu.cpp kernel/ipc.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+endif()

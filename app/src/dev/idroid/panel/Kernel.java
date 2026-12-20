@@ -178,7 +178,7 @@ final class Kernel {
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
             int quality = prefs.getInt(PhoneDisplay.SCALE, 2);
-            int points = prefs.getInt(PhoneDisplay.WIDTH, 390);
+            int points = prefs.getInt(PhoneDisplay.WIDTH, 320);
             try {
                 display = Device.phoneDisplay(c, points, quality).effective(extra);
                 // Drawn on the CPU, every pixel is the processor's to draw and the link's to
@@ -249,7 +249,7 @@ final class Kernel {
             if (android.os.Build.VERSION.SDK_INT >= 33 && panelPrefs.getBoolean("pixel_phase", true)
                     && !extra.contains("--glass-lead") && !extra.contains("--no-frame-pace")
                     && !extra.contains("--adaptive-phase")) cmd.add("--adaptive-phase");
-            if (panelPrefs.getBoolean("pixel_touch", false) && !extra.contains("--home-cores"))
+            if (panelPrefs.getBoolean("pixel_touch", true) && !extra.contains("--home-cores"))
                 cmd.add("--home-cores");
         }
         if (device == Device.PHONE) {
@@ -300,11 +300,15 @@ final class Kernel {
             cmd.add("--serial");
             cmd.add(customSerial);
         }
+        if (device == Device.PHONE) PixelTrace.event("boot gpu=" + pixelDisplay
+                + " panel=" + (display == null ? "default" : display.spec())
+                + " phase=" + cmd.contains("--adaptive-phase") + " touch=" + cmd.contains("--home-cores")
+                + " reduceGlass=" + (cpuDisplay || (pixelDisplay && panelPrefs.getBoolean("pixel_less_glass", true))));
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
         if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay
-                || (pixelDisplay && panelPrefs.getBoolean("pixel_less_glass", false)));
+                || (pixelDisplay && panelPrefs.getBoolean("pixel_less_glass", true)));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended

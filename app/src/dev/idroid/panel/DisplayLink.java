@@ -31,6 +31,13 @@ final class DisplayLink {
         }
     }
 
+    static synchronized void suspend(PanelView view) {
+        if (LOADED && owner == view) suspendNative();
+    }
+
+    private static native void suspendNative();
+    static native long[] readFrameStats(boolean reset);
+
     /** The surface the layer lies on, or null when there is none. */
     static synchronized void surface(PanelView view, Surface surface) {
         surface(view, view, surface);

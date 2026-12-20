@@ -39,6 +39,11 @@
 #include <unistd.h>
 
 #include "../../kernel/display_link.h"
+#include "pixel_stats.h"
+
+static struct PixelStats g_stats; // g_client_lock
+static int g_suspended; // g_lock, retained phone layer while the window is stopped
+static unsigned g_submitted, g_superseded, g_unavailable; // g_lock
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "iDroid", __VA_ARGS__)
 
@@ -247,9 +252,9 @@ static SetBufferWithRelease buffer_release_api(void) {  // g_lock held
 
 static void send_showing(void) {  // g_lock held
   if (g_client < 0) return;
-  const uint32_t flags = ((!g_layer && !g_has_surface) ? kDisplayShowingHidden : 0u) | kDisplayTellsGlassTimes |
+  const uint32_t flags = ((g_suspended || (!g_layer && !g_has_surface)) ? kDisplayShowingHidden : 0u) | kDisplayTellsGlassTimes |
                          kDisplayPacesFrames;
-  struct DisplayPacket p = {kDisplayShowing, g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, flags};
+  struct DisplayPacket p = {kDisplayShowing, !g_suspended && g_layer != NULL, buffer_release_api() != NULL, kDisplayVersion, flags};
   ssize_t sent;
   do sent = send(g_client, &p, sizeof p, MSG_NOSIGNAL | MSG_DONTWAIT);
   while (sent < 0 && errno == EINTR);
@@ -624,6 +629,7 @@ static void* glass_main(void* arg) {
     pthread_mutex_lock(&g_client_lock);
     if (frame.generation == g_generation && g_client >= 0) {
       ssize_t sent;
+      pixel_present(&g_stats, glass_ns, ready);
       if (ready && glass_ns > ready && glass_ns - ready <= UINT32_MAX) {
         int64_t due = frame.timing.deadline;
         if (frame.latch_ns < due) due = frame.latch_ns;
@@ -1109,7 +1115,10 @@ static void serve(int fd) {
       for (int i = 0; i < kBuffers; ++i)
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       int resized = 0;
-      const int had_frame = b && g_layer;
+      const int had_frame = b && g_layer && !g_suspended;
+      if (!had_frame) ++g_unavailable;
+      else if (skip) ++g_superseded;
+      else ++g_submitted;
       // Snapshot the target in this critical section instead of reacquiring
       // the layer lock after every submission.
       const int64_t want = display_clamp_period_ns(
@@ -1296,6 +1305,41 @@ static void* listen_main(void* arg) {
 }
 
 // The surface the layer lies on (null: none), from the panel's view.
+JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_suspendNative(JNIEnv* env, jclass cls) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  g_suspended = 1;
+  pace(0, 0, 0);
+  send_showing();
+  pthread_mutex_unlock(&g_lock);
+}
+
+JNIEXPORT jlongArray JNICALL Java_dev_idroid_panel_DisplayLink_readFrameStats(JNIEnv* env, jclass cls,
+                                                                              jboolean reset) {
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  pthread_mutex_lock(&g_client_lock);
+  const struct PixelStats s = g_stats;
+  g_stats = (struct PixelStats){.last_ns = reset ? 0 : s.last_ns};
+  jlong data[] = {g_submitted, g_superseded, g_unavailable, s.shown, s.missing, s.stale,
+                  s.intervals, 0, 0, 0, s.worst_ns / 1000, s.over25, s.over50,
+                  s.ready_samples ? s.ready_ns / s.ready_samples / 1000 : -1,
+                  g_frame_width, g_frame_height, g_client >= 0, g_layer != NULL,
+                  g_layer_shown, g_hidden, g_suspended, g_generation};
+  g_submitted = g_superseded = g_unavailable = 0;
+  pthread_mutex_unlock(&g_client_lock);
+  pthread_mutex_unlock(&g_lock);
+  if (reset) return NULL;
+  data[7] = pixel_percentile(&s, 50);
+  data[8] = pixel_percentile(&s, 95);
+  data[9] = pixel_percentile(&s, 99);
+  const jsize n = sizeof data / sizeof *data;
+  jlongArray a = (*env)->NewLongArray(env, n);
+  if (a) (*env)->SetLongArrayRegion(env, a, 0, n, data);
+  return a;
+}
+
 JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env, jclass cls, jobject surface,
                                                                    jobject parent) {
   if (g_vm == NULL) (*env)->GetJavaVM(env, &g_vm);
@@ -1309,6 +1353,7 @@ JNIEXPORT void JNICALL Java_dev_idroid_panel_DisplayLink_setSurface(JNIEnv* env,
     if (g_on_layer_shown == NULL) (*env)->ExceptionClear(env);
   }
   pthread_mutex_lock(&g_lock);
+  g_suspended = 0;
   // The parent the layer lies on: the view's own control (Android 14's bridge from
   // SurfaceView.getSurfaceControl()), else a host layer of ours on the window.
   ANativeWindow* new_window = NULL;

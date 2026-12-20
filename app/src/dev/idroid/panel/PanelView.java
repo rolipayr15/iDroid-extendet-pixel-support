@@ -196,6 +196,29 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         });
     }
 
+    private boolean retainPhoneSurface() {
+        return Build.VERSION.SDK_INT >= 34 && phoneDisplayPrefs != null && DisplayLink.LOADED;
+    }
+
+    // Keep ownership of the layer, but gate new GPU presents while backgrounded.
+    void phoneForeground(boolean active) {
+        if (!retainPhoneSurface()) return;
+        synchronized (lock) {
+            if (!surfaceReady || externalHolder != null) return;
+        }
+        if (!active) {
+            endFling();
+            DisplayLink.suspend(this);
+        } else if (getHolder().getSurface().isValid()) {
+            // The window's SurfaceControl parent can change across a stop/start.
+            DisplayLink.surface(this, getHolder().getSurface());
+            placeLayer();
+            applyRateNow();
+            draw();
+            keepMoving();
+        }
+    }
+
     void sampleFrames() {
         // The diagnostics window may be on a different display or running at a
         // different rate. Record the panel's rate alongside the frame sample.
@@ -328,6 +351,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             zoomTakes = padZoomPrefs.getBoolean(PAD_ZOOM, true);
         if (zoomButton != null && !zoomTakes)
             zoomButton.setContentDescription(context.getString(R.string.pad_zoom_panel));
+        // Preserve the last GPU transaction when Android hides a still-attached
+        // phone window. An idle guest may not produce a new swap on return.
+        if (retainPhoneSurface()) setSurfaceLifecycle(SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
@@ -558,6 +584,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        PixelTrace.event("surfaceCreated");
         boolean hasExternal;
         synchronized (lock) {
             surfaceReady = true;
@@ -591,6 +618,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        PixelTrace.event("surfaceDestroyed");
         endFling();
         if (ticking) {
             ticking = false;

@@ -1391,10 +1391,19 @@ public final class SettingsActivity extends Activity {
         LinearLayout g;
         if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
-            PhoneDisplay display = Device.phoneDisplay(this, prefs.getInt(PhoneDisplay.WIDTH, 390),
+            PhoneDisplay display = Device.phoneDisplay(this, prefs.getInt(PhoneDisplay.WIDTH, 320),
                     prefs.getInt(PhoneDisplay.SCALE, 2));
             phoneDisplay = display;
             LinearLayout screen = group(getString(R.string.phone_display));
+            row(screen, getString(R.string.pixel_speed), getString(R.string.pixel_speed_info), v -> {
+                prefs.edit().putInt(PhoneDisplay.WIDTH, 320).putInt(PhoneDisplay.SCALE, 2).apply();
+                Gpu.RefreshMode.HZ60.save(this);
+                getSharedPreferences("panel", MODE_PRIVATE).edit()
+                        .putBoolean("pixel_phase", true).putBoolean("pixel_touch", true)
+                        .putBoolean("pixel_less_glass", true).putBoolean("pixel_apps_only", false).apply();
+                hint = getString(R.string.phone_next_boot);
+                render();
+            });
             phoneZoomDetail = row(screen, getString(R.string.phone_zoom), pointsLabel(display.requestedWidth, display),
                     v -> chooseDisplay(prefs, display, true));
             row(screen, getString(R.string.phone_quality), qualityLabel(display),
@@ -1472,10 +1481,10 @@ public final class SettingsActivity extends Activity {
                         pixel.getBoolean("pixel_phase", true),
                         (button, on) -> pixel.edit().putBoolean("pixel_phase", on).apply());
             ui.switchRow(rate, getString(R.string.pixel_touch), getString(R.string.pixel_touch_info),
-                    pixel.getBoolean("pixel_touch", false),
+                    pixel.getBoolean("pixel_touch", true),
                     (button, on) -> pixel.edit().putBoolean("pixel_touch", on).apply());
             ui.switchRow(rate, getString(R.string.pixel_less_glass), getString(R.string.pixel_glass_info),
-                    pixel.getBoolean("pixel_less_glass", false),
+                    pixel.getBoolean("pixel_less_glass", true),
                     (button, on) -> pixel.edit().putBoolean("pixel_less_glass", on).apply());
             ui.switchRow(rate, getString(R.string.pixel_apps_only), getString(R.string.pixel_apps_detail),
                     pixel.getBoolean("pixel_apps_only", false),
