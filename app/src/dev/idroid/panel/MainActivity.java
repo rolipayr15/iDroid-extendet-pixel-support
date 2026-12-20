@@ -405,7 +405,6 @@ public final class MainActivity extends Activity {
         }
         if (savedInstanceState == null) handleQuickActions(getIntent());
         else pendingQuickActions = savedInstanceState.getBoolean("pending_quick_actions", false);
-        UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
 
     @Override

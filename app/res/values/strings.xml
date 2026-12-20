@@ -410,4 +410,10 @@
     <string name="settings_priv_status_waiting">%1$s · Tap to connect or change mode</string>
     <string name="pixel_apps_only">GPU for apps only</string>
     <string name="pixel_apps_detail">Use CPU compositing on the next iPhone boot. Leave off for automatic GPU selection.</string>
+    <string name="pixel_phase">Adaptive frame timing</string>
+    <string name="pixel_phase_info">Use Android frame deadlines to time GPU frames. Experimental.</string>
+    <string name="pixel_touch">Faster cores on touch</string>
+    <string name="pixel_touch_info">Prefer faster CPU cores for SpringBoard for up to 80 ms. May increase heat.</string>
+    <string name="pixel_less_glass">Reduce transparency</string>
+    <string name="pixel_glass_info">Reduce blur in iOS menus and behind the Dock.</string>
 </resources>

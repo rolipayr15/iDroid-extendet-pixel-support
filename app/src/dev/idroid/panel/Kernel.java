@@ -177,7 +177,7 @@ final class Kernel {
         String macPanelSpec = null;
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
-            int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
+            int quality = prefs.getInt(PhoneDisplay.SCALE, 2);
             int points = prefs.getInt(PhoneDisplay.WIDTH, 390);
             try {
                 display = Device.phoneDisplay(c, points, quality).effective(extra);
@@ -243,6 +243,15 @@ final class Kernel {
             return State.FAILED;
         }
         cmd.addAll(gpu);
+        boolean pixelDisplay = device == Device.PHONE && !cpuDisplay && !gpu.contains("backboardd")
+                && !safe && program.isEmpty();
+        if (pixelDisplay) {
+            if (android.os.Build.VERSION.SDK_INT >= 33 && panelPrefs.getBoolean("pixel_phase", true)
+                    && !extra.contains("--glass-lead") && !extra.contains("--no-frame-pace")
+                    && !extra.contains("--adaptive-phase")) cmd.add("--adaptive-phase");
+            if (panelPrefs.getBoolean("pixel_touch", false) && !extra.contains("--home-cores"))
+                cmd.add("--home-cores");
+        }
         if (device == Device.PHONE) {
             // The picture drawn on the CPU is the lighter one (Gpu.start gave a host for the
             // wallpapers the same). Use the resolved scale, including Battery Saver and
@@ -294,7 +303,8 @@ final class Kernel {
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
-        if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay);
+        if (device.ios()) Locales.reduceTransparency(c, root, cpuDisplay
+                || (pixelDisplay && panelPrefs.getBoolean("pixel_less_glass", false)));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended

@@ -398,4 +398,10 @@
     <string name="settings_priv_status_shizuku_root">Активен (Shizuku с правами root)</string>
     <string name="settings_priv_status_shizuku_adb">Активен (Shizuku через ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Нажмите, чтобы подключиться или сменить режим</string>
+    <string name="pixel_phase">Адаптивная синхронизация кадров</string>
+    <string name="pixel_phase_info">Учитывать время показа кадров Android при отрисовке на GPU. Экспериментальная функция.</string>
+    <string name="pixel_touch">Быстрые ядра при касании</string>
+    <string name="pixel_touch_info">До 80 мс отдавать приоритет быстрым ядрам для SpringBoard. Может увеличить нагрев.</string>
+    <string name="pixel_less_glass">Снизить прозрачность</string>
+    <string name="pixel_glass_info">Уменьшить размытие в меню iOS и за панелью Dock.</string>
 </resources>

@@ -97,6 +97,6 @@ final class BootDiagnostics {
                             : b.gpu ? "GPU" : "CPU",
                     b.displayHz > 0 ? Integer.toString(b.displayHz) : "—");
         }
-        return boot + "\n\n" + host;
+        return "iDroid Pixel " + UpdateCheck.currentVersion(a) + "\n" + boot + "\n\n" + host;
     }
 }

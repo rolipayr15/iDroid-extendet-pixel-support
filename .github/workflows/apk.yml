@@ -71,6 +71,10 @@ jobs:
           /tmp/plain
           g++ -std=c++20 -O2 tests/host/pacgatest.cpp kernel/pacga.cpp -o /tmp/pacga
           /tmp/pacga
+          g++ -std=c++20 -O2 tests/host/framehinttest.cpp -ldl -o /tmp/framehint
+          /tmp/framehint
+          g++ -std=c++20 -O2 tests/host/cputopotest.cpp -o /tmp/cputopo
+          /tmp/cputopo
   ios-kept:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -504,3 +508,25 @@ jobs:
             gh release create "$TAG" beta/iDroid-beta.apk beta/iDroid-beta.apk.sha256 --verify-tag \
               --prerelease --latest=false --title "iDroid beta $VERSION" --notes-file notes.md
           fi
+
+  pixel-candidate:
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.pixel-arm64.result == 'success'
+      && github.ref == 'refs/heads/pixel-gpu' && github.event_name == 'workflow_dispatch'
+    needs: [build, pixel-arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: iDroid-*
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c *.sha256
+          gh release create "candidate-$GITHUB_RUN_ID" *.apk --draft --latest=false --target "$GITHUB_SHA" \
+            --title "Pixel signing candidate" --notes "Temporary build for offline signing. Do not publish."

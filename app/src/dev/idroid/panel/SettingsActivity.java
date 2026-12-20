@@ -50,6 +50,7 @@ public final class SettingsActivity extends Activity {
     private Ui ui;
     private int WHITE, GREY, GREEN, RED;  // the palette (Ui), under the names the code reads
     static final String SITE = "https://idroid.run";
+    static final String PIXEL_SITE = "https://github.com/rolipayr15/iDroid-extendet-pixel-support";
     static final String SOURCE = "https://github.com/" + UpdateCheck.REPO;
 
     private Page page = Page.MAIN;
@@ -77,7 +78,7 @@ public final class SettingsActivity extends Activity {
     private TextView title;
     private LinearLayout body;
     private ScrollView scroll;
-    private TextView updateDetail, logsDetail, desktopDetail, macTouchDetail;
+    private TextView logsDetail, desktopDetail, macTouchDetail;
     private final BootDiagnostics diagnostics = new BootDiagnostics();
     private Dialogs.Modal crashes;
     private static final int REQUEST_LAN = 37;
@@ -171,7 +172,7 @@ public final class SettingsActivity extends Activity {
         if (crashes != null) crashes.dismiss();
         super.onStop();
     }
-    private boolean checking, collecting, shuttingDown;
+    private boolean collecting, shuttingDown;
 
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
@@ -385,7 +386,7 @@ public final class SettingsActivity extends Activity {
         title.setTextSize(page == Page.MAIN ? 34 : 28);
         if (back != null) back.setVisibility(page == Page.MAIN ? View.INVISIBLE : View.VISIBLE);
         locationDetail = lanDetail = null;
-        updateDetail = logsDetail = desktopDetail = macTouchDetail = null;
+        logsDetail = desktopDetail = macTouchDetail = null;
         padZoomShown = null;
         switch (page) {
             case MAIN: main(); break;
@@ -1173,9 +1174,6 @@ public final class SettingsActivity extends Activity {
         indexSetting(R.string.settings_update,
                 "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
                 R.drawable.ic_ui_home_update, orange);
-        indexSetting(R.string.settings_beta,
-                "beta test pre release 测试版 预览版", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
         indexSetting(R.string.about_site,
                 "website site web 网站 官网", Page.ABOUT,
                 R.drawable.ic_ui_home_update, orange);
@@ -1394,7 +1392,7 @@ public final class SettingsActivity extends Activity {
         if (Device.current(this) == Device.PHONE) {
             android.content.SharedPreferences prefs = getSharedPreferences(PhoneDisplay.PREFS, MODE_PRIVATE);
             PhoneDisplay display = Device.phoneDisplay(this, prefs.getInt(PhoneDisplay.WIDTH, 390),
-                    prefs.getInt(PhoneDisplay.SCALE, 3));
+                    prefs.getInt(PhoneDisplay.SCALE, 2));
             phoneDisplay = display;
             LinearLayout screen = group(getString(R.string.phone_display));
             phoneZoomDetail = row(screen, getString(R.string.phone_zoom), pointsLabel(display.requestedWidth, display),
@@ -1469,6 +1467,16 @@ public final class SettingsActivity extends Activity {
                 R.string.settings_refresh_help, v -> chooseRefreshMode(refresh));
         if (Device.current(this) == Device.PHONE && Gpu.supportsHost()) {
             android.content.SharedPreferences pixel = getSharedPreferences("panel", MODE_PRIVATE);
+            if (android.os.Build.VERSION.SDK_INT >= 33)
+                ui.switchRow(rate, getString(R.string.pixel_phase), getString(R.string.pixel_phase_info),
+                        pixel.getBoolean("pixel_phase", true),
+                        (button, on) -> pixel.edit().putBoolean("pixel_phase", on).apply());
+            ui.switchRow(rate, getString(R.string.pixel_touch), getString(R.string.pixel_touch_info),
+                    pixel.getBoolean("pixel_touch", false),
+                    (button, on) -> pixel.edit().putBoolean("pixel_touch", on).apply());
+            ui.switchRow(rate, getString(R.string.pixel_less_glass), getString(R.string.pixel_glass_info),
+                    pixel.getBoolean("pixel_less_glass", false),
+                    (button, on) -> pixel.edit().putBoolean("pixel_less_glass", on).apply());
             ui.switchRow(rate, getString(R.string.pixel_apps_only), getString(R.string.pixel_apps_detail),
                     pixel.getBoolean("pixel_apps_only", false),
                     (button, enabled) -> pixel.edit().putBoolean("pixel_apps_only", enabled).apply());
@@ -2972,7 +2980,7 @@ public final class SettingsActivity extends Activity {
         ImageView icon = new ImageView(this);
         icon.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
         head.addView(icon, new LinearLayout.LayoutParams(dp(88), dp(88)));
-        TextView name = label(head, "iDroid", 24, WHITE);
+        TextView name = label(head, "iDroid Pixel", 24, WHITE);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         name.setPadding(0, dp(10), 0, 0);
         name.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2980,19 +2988,13 @@ public final class SettingsActivity extends Activity {
         body.addView(head);
 
         LinearLayout g = group(null);
-        updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
-        if (checking) updateDetail.setText(R.string.update_checking);
-        ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
-                (button, checked) -> {
-                    UpdateCheck.setBeta(this, checked);
-                    if (checked) button.post(this::checkUpdate);  // what turning it on is for
-                });
-        ui.footer(g, getString(R.string.settings_beta_note));
+        row(g, getString(R.string.settings_update), "iDroid Pixel · GitHub",
+                v -> UpdateCheck.open(this, PIXEL_SITE + "/releases"));
         paragraph(getString(R.string.about_body));
         g = group(null);
         row(g, getString(R.string.about_site), "idroid.run", v -> UpdateCheck.open(this, SITE));
         row(g, getString(R.string.about_source), "github.com/" + UpdateCheck.REPO, v -> UpdateCheck.open(this, SOURCE));
-        row(g, getString(R.string.about_releases), null, v -> UpdateCheck.open(this, SOURCE + "/releases"));
+        row(g, getString(R.string.about_releases), null, v -> UpdateCheck.open(this, PIXEL_SITE + "/releases"));
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
         paragraph(getString(R.string.about_firmware));
         paragraph(getString(R.string.about_trademark));
@@ -3051,32 +3053,6 @@ public final class SettingsActivity extends Activity {
     }
 
     // ---- what the rows do ----
-
-    private void checkUpdate() {
-        if (checking) return;
-        checking = true;
-        if (updateDetail != null) {
-            updateDetail.setText(R.string.update_checking);
-            updateDetail.setTextColor(GREY);
-        }
-        UpdateCheck.check(this, (newer, error) -> {
-            checking = false;
-            if (isFinishing() || isDestroyed()) return;
-            if (updateDetail != null) {
-                if (error != null) {
-                    updateDetail.setText(getString(R.string.update_failed, error));
-                    updateDetail.setTextColor(RED);
-                } else if (newer == null) {
-                    updateDetail.setText(getString(R.string.update_latest, version()));
-                    updateDetail.setTextColor(GREEN);
-                } else {
-                    updateDetail.setText(getString(R.string.update_available, newer.version));
-                    updateDetail.setTextColor(GREEN);
-                }
-            }
-            if (newer != null) UpdateCheck.offer(this, newer, false);
-        });
-    }
 
     /** Read only when opened. No archive, saved history or share intent. */
     private void showCrashes() {

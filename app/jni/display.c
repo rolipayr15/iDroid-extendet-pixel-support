@@ -1018,6 +1018,8 @@ static void serve(int fd) {
   send_display_refresh();
   pthread_mutex_unlock(&g_lock);
   LOGI("display link: the host is here");
+  int64_t window_start = 0, last_sent = 0, longest_gap = 0;
+  unsigned sent = 0, skipped = 0, gaps = 0;
   // The time sent ahead of a frame ('IDTM'), and the sequence of the frame it is of.
   uint32_t timed_seq = 0;
   int64_t timed_ns = 0;
@@ -1108,6 +1110,11 @@ static void serve(int fd) {
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       int resized = 0;
       const int had_frame = b && g_layer;
+      // Snapshot the target in this critical section instead of reacquiring
+      // the layer lock after every submission.
+      const int64_t want = display_clamp_period_ns(
+          g_hint_target_ns,
+          display_refresh_period_ns(atomic_load_explicit(&g_display_rate, memory_order_relaxed)));
       if (had_frame) ++g_frames;
       if (had_frame && !skip) {
         apply(b->buffer, b->width, b->height, fence, p.c, p.d, not_before_ns);
@@ -1124,12 +1131,27 @@ static void serve(int fd) {
       // release handed off). Android 13's updateTargetWorkDuration clears the same sample
       // vectors that reportActualWorkDuration appends to (native/android/performance_hint.cpp),
       // so a setter calling in from the panel's thread would race this one.
-      int64_t want;
-      pthread_mutex_lock(&g_lock);
-      want = display_clamp_period_ns(
-          g_hint_target_ns,
-          display_refresh_period_ns(atomic_load_explicit(&g_display_rate, memory_order_relaxed)));
-      pthread_mutex_unlock(&g_lock);
+      if (had_frame) {
+        if (!window_start) window_start = t0;
+        if (skip) ++skipped;
+        else {
+          ++sent;
+          // Submission gaps include static screens. Separate long idle intervals.
+          int64_t dt = last_sent ? t0 - last_sent : 0;
+          if (dt < 500000000LL) {
+            if (dt > 50000000LL) ++gaps;
+            if (dt > longest_gap) longest_gap = dt;
+          }
+          last_sent = t0;
+        }
+        if (t0 - window_start >= 5000000000LL) {
+          LOGI("Pixel relay: %lld ms, submitted %u, superseded %u, gaps 50-500ms %u, max under 500ms %lld us",
+               (long long)((t0 - window_start) / 1000000), sent, skipped, gaps, (long long)(longest_gap / 1000));
+          window_start = t0;
+          sent = skipped = gaps = 0;
+          longest_gap = 0;
+        }
+      }
       // Record active frame flow and retry any EAGAIN-deferred kDisplayRefresh once the socket drains.
       pthread_mutex_lock(&g_client_lock);
       if (had_frame) {
